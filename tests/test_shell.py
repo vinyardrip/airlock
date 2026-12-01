@@ -27,11 +27,19 @@ def _zsh_required():
 
 
 def _git(repo: Path, *args: str) -> str:
+    # Ignore the machine's global/system git config: a global core.hooksPath
+    # or commit-signing setup must not decide whether these tests pass.
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_SYSTEM": os.devnull,
+    }
     proc = subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         check=True,
+        env=env,
     )
     return proc.stdout.strip()
 
