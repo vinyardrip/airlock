@@ -33,8 +33,8 @@ airlock stand test wp-plugins       # профиль из ~/.config/airlock/stan
 airlock stand test wp-plugins --keep  # оставить стенд после прогона для отладки
 ```
 
-Схема профиля и слои слияния — [profiles.md](profiles.md); фикстуры —
-[fixtures.md](fixtures.md); deploy mu-плагинов — [mu-plugins.md](mu-plugins.md).
+Схема профиля и слои слияния — [stands-profiles.md](stands-profiles.md); фикстуры —
+[stands-fixtures.md](stands-fixtures.md); deploy mu-плагинов — [mu-plugins.md](mu-plugins.md).
 
 ## Отладка упавшего прогона
 

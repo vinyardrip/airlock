@@ -3,7 +3,7 @@
 Cookbook airlock. Секция `[source].plugins` разворачивает репозитории как
 must-use плагины. Конвенция выверена по реальным репо (cfs_next,
 block-composer, furniture-constructor) и проверена акцептансом. Схема профиля
-— [profiles.md](profiles.md).
+— [stands-profiles.md](stands-profiles.md).
 
 ## Layout: payload + лоадер
 

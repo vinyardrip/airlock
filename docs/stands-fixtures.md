@@ -3,7 +3,7 @@
 Cookbook airlock. Фикстура — закреплённый синтетический снапшот базы и
 uploads: собирается один раз, переиспользуется многими стендами. Дизайн —
 [ROADMAP-STANDS.md](../ROADMAP-STANDS.md) §8; схема профиля —
-[profiles.md](profiles.md).
+[stands-profiles.md](stands-profiles.md).
 
 ## Зачем
 
