@@ -265,8 +265,33 @@ The `ddev` backend runs a real WordPress on DDEV via `dpx` (requires
 `dpx`, `ddev` and Docker): the stand's working directory becomes a DDEV
 project, WordPress is installed with an empty database, and profiles' test
 commands can call `wp ...` directly — the backend puts a shim on PATH that
-routes through `dpx ddev wp --here`. Fixtures and plugin profiles are
-later phases (ROADMAP-STANDS.md §8).
+routes through `dpx ddev wp --here`. A profile's `[source].plugins` are
+deployed as must-use plugins: each repo's payload (its inner `<name>/`
+directory when present, else the repo root) goes to
+`wp-content/mu-plugins/<name>/`, and the entry-point loader (a root
+`*loader*.php` or a file named after the repo) lands on the `mu-plugins/`
+root — WordPress only autoloads that level, and each loader's
+`__DIR__`-relative requires expect exactly this layout. Deployment happens
+after `wp core install`, because that command boots WordPress with
+mu-plugins already loaded and plugins that touch the database on boot
+cannot survive the not-yet-installed tables.
+
+Fixtures pin the seed data (ROADMAP-STANDS.md §8): `airlock stand fixture
+build <profile>` creates a fresh stand, runs the profile's seed command,
+exports the database and uploads (`db.sql.gz`, `uploads.tar.gz`) and writes
+a `manifest.toml` with SHA-256 checksums, WP/PHP/database versions and the
+exact plugin commit of every `[source].plugins` entry. Files land in
+`~/.local/share/airlock/fixtures/<profile>/`; the manifest is written last,
+so a failed build never leaves one pointing at partial files. Every
+`stand test`/`stand up` of a profile with a `[fixture]` section verifies
+the checksums, imports the database, replaces uploads and rewrites the
+build-time URL (`wp search-replace --skip-columns=guid`). A missing fixture
+fails with the exact `fixture build` invocation instead of silently
+creating one. Two deviations from the roadmap sketch: uploads are
+`.tar.gz` (the standard library has no zstd), and when a fixture is
+imported the profile's `seed_command` is skipped — the seed ran once at
+build time and is baked into the snapshot. Fixture contents must be
+synthetic; never export a real customer database.
 
 ## Bootstrap: airlock sandboxes itself
 
@@ -512,8 +537,33 @@ WordPress ставится на пустую базу, а тест-команд�
 `wp ...` напрямую — бэкенд кладёт шим на PATH, который уходит в
 `dpx ddev wp --here`. URL стенда использует TLD по умолчанию `ddev.site`
 (публичный wildcard-DNS на 127.0.0.1), поэтому `/etc/hosts` не трогается;
-бэкенд запускает DDEV с `DDEV_NONINTERACTIVE=true`. Фикстуры и plugin-профили —
-следующие фазы (ROADMAP-STANDS.md §8).
+бэкенд запускает DDEV с `DDEV_NONINTERACTIVE=true`. `[source].plugins`
+развёртываются как must-use плагины: payload каждого репо (его внутренняя
+папка `<name>/`, если есть, иначе сам корень репо) уходит в
+`wp-content/mu-plugins/<name>/`, а входной лоадер (корневой
+`*loader*.php` или файл, названный по имени репо) — на корень
+`mu-plugins/` (WordPress автозагружает только этот уровень, и все
+`__DIR__`-пути лоадеров рассчитаны именно на такой layout). Развёртывание
+идёт после `wp core install`: та команда грузит WordPress уже с
+mu-plugins, и плагины, трогающие базу на загрузке, не выживут на
+ещё не созданных таблицах.
+
+Фикстуры фиксируют сид-данные (ROADMAP-STANDS.md §8): `airlock stand
+fixture build <profile>` создаёт свежий стенд, выполняет сид-команду
+профиля, экспортирует базу и uploads (`db.sql.gz`, `uploads.tar.gz`) и
+пишет `manifest.toml` с SHA-256-контрольными суммами, версиями
+WP/PHP/базы и точными коммитами каждого плагина из `[source].plugins`.
+Файлы складываются в `~/.local/share/airlock/fixtures/<profile>/`;
+манифест пишется последним — упавшая сборка не оставит манифест,
+указывающий на недостроенные файлы. Каждый `stand test`/`stand up`
+профиля с секцией `[fixture]` проверяет суммы, импортирует базу,
+заменяет uploads и переписывает URL сборки (`wp search-replace
+--skip-columns=guid`). Отсутствующая фикстура падает с точной командой
+`fixture build` вместо молчаливой пересборки. Два отклонения от наброска
+в роадмапе: uploads — `.tar.gz` (в стандартной библиотеке нет zstd), и
+при импорте фикстуры `seed_command` профиля пропускается — сид выполнен
+один раз при сборке и уже запечён в снапшот. Содержимое фикстуры должно
+быть синтетическим; никогда не экспортируйте боевую базу клиента.
 
 ## Установка, обновление и удаление
 

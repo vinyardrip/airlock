@@ -126,6 +126,11 @@ def create_stand(
     lock excludes concurrent operations on the same id.
     """
     sid = _validate_stand_id(stand_id) if stand_id else new_stand_id(profile.name)
+    if profile.fixture is not None:
+        # Fail before any side effect: no workdir, no backend, no record.
+        from airlock.stands.fixtures import ensure_fixture_present
+
+        ensure_fixture_present(profile)
     with stand_lock(sid, home):
         if read_record(sid, home) is not None:
             raise ProfileError(f"stand id {sid!r} is already in use")
@@ -153,7 +158,13 @@ def create_stand(
             backend.prepare()
             backend.start()
             instance.url = backend.url()
-            if profile.seed_command:
+            if profile.fixture is not None:
+                # The fixture replaces the fresh install's data; the seed
+                # command ran once at fixture build time and is baked in.
+                from airlock.stands.fixtures import import_fixture
+
+                import_fixture(profile, instance, workdir, home=home)
+            elif profile.seed_command:
                 _transition(instance, StandState.SEEDING, home)
                 _run_seed(profile, instance, workdir)
             _transition(instance, StandState.READY, home)
@@ -174,10 +185,22 @@ def _run_seed(profile: StandProfile, instance: StandInstance, workdir: Path) -> 
         log_path=workdir / "logs" / "seed.log",
     )
     if result.exit_code != 0:
+        _stash_log(instance, result.log_path, home=None)
         raise BackendError(
             f"seed command failed with exit code {result.exit_code} "
             f"(log: {result.log_path})"
         )
+
+
+def _stash_log(instance: StandInstance, log_path: Path, home: Path | None) -> None:
+    """Preserve a step log in the registry: a failed stand's workdir is
+    removed by the cleanup path, and a pointer to it would be useless."""
+    try:
+        target = artifacts_dir(instance.id, home) / log_path.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(log_path, target)
+    except OSError:
+        pass  # best-effort, like run-log collection
 
 
 def run_on_stand(

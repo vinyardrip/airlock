@@ -2,9 +2,10 @@
 
 Implements the contract from ROADMAP-STANDS.md §4: the full command surface
 is visible in `--help`, and commands reserved for later phases print a
-pointing error instead of failing silently. Implemented today (Phases 1–2):
-list, up, run, test (+ `--keep`), down, shell-planned, status, logs (+ `-f`),
-doctor (+ `--orphans`), prune (+ `--dry-run`) — all with the local backend.
+pointing error instead of failing silently. Implemented today (Phases 1–4):
+list, up, run, test (+ `--keep`), down, status, logs (+ `-f`), doctor
+(+ `--orphans`), prune (+ `--dry-run`), fixture build — local and ddev
+backends.
 
 Exit codes (§4): 0 success, 1 test failure, 2 usage/config error,
 3 environment/backend error. A failing test command's exit code is passed
@@ -20,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 
+from airlock.stands.fixtures import build_fixture, ensure_fixture_present
 from airlock.stands.lifecycle import create_stand, destroy_stand, run_on_stand, test_profile
 from airlock.stands.models import (
     BackendError,
@@ -56,7 +58,7 @@ ROADMAP-STANDS.md
 exit codes: 0 ok, 1 test failure, 2 usage/config, 3 environment/backend;
 a test command's own exit code is passed through"""
 
-_PLANNED = {"shell": "a later phase", "fixture": "phase 4"}
+_PLANNED = {"shell": "a later phase"}
 
 
 _PARSER: argparse.ArgumentParser | None = None
@@ -125,8 +127,11 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
 
     fixture = subs.add_parser("fixture", help="Build and inspect immutable fixtures")
     fixture_subs = fixture.add_subparsers(dest="fixture_command", metavar="<command>")
-    build = fixture_subs.add_parser("build", help="Build a fixture for a profile")
-    build.add_argument("profile", help="Profile name")
+    fixture_subs.required = True
+    build = fixture_subs.add_parser(
+        "build", help="Build a fixture for a profile (create → seed → export → manifest)"
+    )
+    build.add_argument("profile", help="Profile name (built-in/user/project) or TOML file")
 
 
 def cmd_stand(args: argparse.Namespace) -> int:
@@ -183,6 +188,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 def _cmd_up(args: argparse.Namespace) -> int:
     profile = resolve_profile(args.profile)
+    ensure_fixture_present(profile)
     instance = create_stand(profile, stand_id=args.id)
     print(f"[i] Stand {instance.id} ready (profile: {profile.name})")
     print(f"[i] Working directory: {instance.workdir}")
@@ -218,6 +224,7 @@ def _cmd_test(args: argparse.Namespace) -> int:
 
 
 def _ephemeral_run(profile, keep: bool = False) -> int:
+    ensure_fixture_present(profile)
     code, instance, cleanup_failed = test_profile(profile, keep=keep)
     if cleanup_failed:
         print(
@@ -522,7 +529,23 @@ def _cmd_prune(args: argparse.Namespace) -> int:
 
 # Planned commands: visible in --help (Phase 0 contract), pointing errors now.
 def _cmd_shell(args): return _planned("shell")
-def _cmd_fixture(args): return _planned("fixture")
+
+
+def _cmd_fixture(args: argparse.Namespace) -> int:
+    if args.fixture_command == "build":
+        return _cmd_fixture_build(args)
+    raise ProfileError(f"unknown fixture command {args.fixture_command!r}")
+
+
+def _cmd_fixture_build(args: argparse.Namespace) -> int:
+    profile = resolve_profile(args.profile)
+    base_dir = build_fixture(profile)
+    manifest = base_dir / "manifest.toml"
+    print(f"[i] Fixture for profile {profile.name} built:")
+    print(f"    {base_dir / 'db.sql.gz'}")
+    print(f"    {base_dir / 'uploads.tar.gz'}")
+    print(f"    {manifest}")
+    return 0
 
 
 _HANDLERS = {

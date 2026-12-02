@@ -99,10 +99,10 @@ def test_planned_shell_points_at_roadmap(fake_paths):
     assert "planned for a later phase" in err
 
 
-def test_planned_fixture_build(fake_paths):
+def test_fixture_build_requires_ddev_profile(fake_paths):
     code, _out, err = _run_cli("airlock", "stand", "fixture", "build", "bash")
     assert code == 2
-    assert "phase 4" in err
+    assert "requires the ddev backend" in err
 
 
 def test_planned_ci_json_flags_refused(fake_paths, tmp_path):

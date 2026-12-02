@@ -22,21 +22,24 @@ here, so interactive fallbacks (hosts-file sudo, project pickers) must be
 skipped by DDEV rather than attempted and fail.
 
 The WordPress install is minimal on purpose (empty database, no plugins,
-no fixture): fixtures and plugin wiring are Phase 4. `wp config create`
-is not part of the sequence: DDEV's WordPress project type generates
-`wp-config.php` itself (`#ddev-generated`, loads `wp-config-ddev.php`
-with the container's DB credentials). Test/seed commands
-get a `wp` shim on PATH (`<workdir>/bin/wp` → `dpx ddev wp --here`) so a
-profile can just write `command = ["wp", "core", "is-installed"]`.
+no fixture). mu-plugins are deployed only after `wp core install`: that
+command boots WordPress with mu-plugins already loaded, and plugins that
+touch the database on boot cannot survive the not-yet-installed tables.
+`wp config create` is not part of the sequence: DDEV's WordPress project
+type generates `wp-config.php` itself (`#ddev-generated`, loads
+`wp-config-ddev.php` with the container's DB credentials). Test/seed
+commands get a `wp` shim on PATH (`<workdir>/bin/wp` → `dpx ddev wp --here`)
+so a profile can just write `command = ["wp", "core", "is-installed"]`.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
-from airlock.stands.backends.local import LocalBackend
+from airlock.stands.backends.local import DEFAULT_EXCLUDES, LocalBackend
 from airlock.stands.models import BackendError
 from airlock.stands.registry import artifacts_dir
 from airlock.stands.runner import run_command
@@ -78,11 +81,16 @@ class DdevBackend(LocalBackend):
         )
         self._dpx_ddev(["start"], "ddev-start")
         self._dpx_ddev(["wp", "core", "download"], "wp-core-download")
+        # WordPress must be installed BEFORE mu-plugins are deployed: `wp
+        # core install` boots WP with mu-plugins loaded, and plugins that
+        # touch the database on boot fail on the empty tables of a
+        # not-yet-installed site (observed with block-composer).
         url = self.url()
         self._dpx_ddev(
             ["wp", "core", "install", f"--url={url}", "--title=airlock-stand", *_WP_ADMIN_ARGS],
             "wp-core-install",
         )
+        self._copy_mu_plugins()
         self._write_wp_shim()
         if self.profile.source_path is not None:
             self._copy_source(self.profile.source_path)
@@ -172,6 +180,47 @@ class DdevBackend(LocalBackend):
             timeout=self.profile.timeout_seconds,
             log_path=self._log_path(slug),
         )
+
+    def _copy_mu_plugins(self) -> None:
+        """Deploy `[source].plugins` as must-use plugins (mu-plugin convention).
+
+        Each plugin repo deploys in two pieces (block-composer/README.md,
+        furniture-constructor/README.md §12.1, cfs_next/DEPLOY.md): the
+        payload — the repo's inner `<name>/` directory when present, else
+        the repo root — goes to `wp-content/mu-plugins/<name>/`, and the
+        entry-point loader (a root `*loader*.php` or a file named after the
+        repo) goes straight into `mu-plugins/` — WordPress only autoloads
+        that level. Copying the whole repo instead would shift every
+        loader's `__DIR__`-relative require one level too deep. Other root
+        files (cfs_next's root `cfs.php`) stay wherever they are: its
+        loader requires it from the deployed payload, and a second autoload
+        would declare the class twice. Copies, never symlinks (§6).
+        """
+        mu_dir = self.workdir / "wp-content" / "mu-plugins"
+        try:
+            mu_dir.mkdir(parents=True, exist_ok=True)
+            ignore = shutil.ignore_patterns(*DEFAULT_EXCLUDES)
+            for plugin in self.profile.source_plugins:
+                if not plugin.is_dir():
+                    raise BackendError(
+                        f"source.plugins entry does not exist or is not a directory: {plugin}"
+                    )
+                payload = plugin / plugin.name
+                if not payload.is_dir():
+                    payload = plugin  # repo root is the payload (cfs_next)
+                shutil.copytree(payload, mu_dir / plugin.name, ignore=ignore, dirs_exist_ok=True)
+                for loader in self._autoload_entries(plugin):
+                    shutil.copyfile(loader, mu_dir / loader.name)
+        except (OSError, shutil.Error) as exc:
+            raise BackendError(f"cannot copy mu-plugins into the stand: {exc}") from exc
+
+    @staticmethod
+    def _autoload_entries(plugin: Path) -> list[Path]:
+        return [
+            php
+            for php in sorted(plugin.glob("*.php"))
+            if php.stem == plugin.name or "loader" in php.stem
+        ]
 
     def _write_wp_shim(self) -> None:
         bin_dir = self.workdir / "bin"

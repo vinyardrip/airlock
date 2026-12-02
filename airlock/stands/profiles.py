@@ -18,8 +18,8 @@ name and re-resolve through the same chain later; file-based profiles store
 their path (`profile_source`) so `stand run <id>` can reload them.
 
 Strictness is deliberate ("declarative profiles, explicit commands"):
-unknown sections/keys, non-string env values and sections reserved for later
-phases (`[fixture]`, `ddev` backend) are errors, not silent no-ops.
+unknown sections/keys, non-string env values and the `[backend]` override
+section are errors, not silent no-ops.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import tomllib
 from pathlib import Path
 
 from airlock.project import detect_project_root
-from airlock.stands.models import ProfileError, StandProfile
+from airlock.stands.models import FixtureSpec, ProfileError, StandProfile
 
 __all__ = [
     "parse_duration",
@@ -55,12 +55,11 @@ _TOP_LEVEL_SECTIONS = ("stand", "source", "seed", "test", "fixture", "backend")
 
 _SECTION_KEYS = {
     "stand": ("backend", "timeout", "keep_artifacts"),
-    "source": ("path", "exclude"),
+    "source": ("path", "exclude", "plugins"),
     "seed": ("command",),
     "test": ("command", "env", "env_passthrough"),
-    # fixture/backend: reserved for later phases, rejected at build time.
     "fixture": ("db", "uploads", "manifest"),
-    "backend": (),
+    "backend": (),  # reserved, rejected at build time
 }
 
 
@@ -206,11 +205,6 @@ def _deep_merge(base: dict, overlay: dict) -> None:
 def _build_profile(
     name: str, data: dict, *, origin: Path | None, display: str
 ) -> StandProfile:
-    if "fixture" in data:
-        raise ProfileError(
-            f"{display}: [fixture] is not supported until the "
-            "fixtures phase (ROADMAP-STANDS.md §8)"
-        )
     if "backend" in data:
         raise ProfileError(f"{display}: [backend] overrides are not supported yet")
 
@@ -235,15 +229,17 @@ def _build_profile(
     source = data.get("source", {})
     source_path: Path | None = None
     if "path" in source:
-        if not isinstance(source["path"], str):
-            raise ProfileError(f"{display}: source.path must be a string")
-        source_path = Path(source["path"]).expanduser()
-        if not source_path.is_absolute():
-            # Relative sources resolve against the invocation directory, not
-            # the profile file — predictable for `airlock stand test <name>`.
-            source_path = Path.cwd() / source_path
-        source_path = source_path.resolve()
+        source_path = _source_path(source["path"], f"{display}: source.path")
     exclude = tuple(_string_list(source.get("exclude", []), f"{display}: source.exclude"))
+    plugins = tuple(
+        _source_path(entry, f"{display}: source.plugins")
+        for entry in _string_list(source.get("plugins", []), f"{display}: source.plugins")
+    )
+    if plugins and backend != "ddev":
+        raise ProfileError(
+            f"{display}: source.plugins requires the ddev backend "
+            f"(profile uses {backend!r})"
+        )
 
     seed = data.get("seed", {})
     seed_command = None
@@ -267,6 +263,10 @@ def _build_profile(
         _string_list(test.get("env_passthrough", []), f"{display}: test.env_passthrough")
     )
 
+    fixture: FixtureSpec | None = None
+    if "fixture" in data:
+        fixture = _build_fixture_spec(name, data["fixture"], display)
+
     return StandProfile(
         name=name,
         backend=backend,
@@ -279,7 +279,35 @@ def _build_profile(
         test_env=dict(env),
         env_passthrough=passthrough,
         origin=origin,
+        source_plugins=plugins,
+        fixture=fixture,
     )
+
+
+def _source_path(value: object, where: str) -> Path:
+    if not isinstance(value, str):
+        raise ProfileError(f"{where} must be a string")
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        # Relative paths resolve against the invocation directory, not the
+        # profile file — predictable for `airlock stand test <name>`.
+        path = Path.cwd() / path
+    return path.resolve()
+
+
+def _build_fixture_spec(name: str, section: dict, display: str) -> FixtureSpec:
+    # Imported lazily: fixtures pulls in runner→registry, which imports this
+    # module — a module-level import here would close the cycle.
+    from airlock.stands.fixtures import default_fixture_paths
+
+    db, uploads, manifest = default_fixture_paths(name)
+    if "db" in section:
+        db = _source_path(section["db"], f"{display}: fixture.db")
+    if "uploads" in section:
+        uploads = _source_path(section["uploads"], f"{display}: fixture.uploads")
+    if "manifest" in section:
+        manifest = _source_path(section["manifest"], f"{display}: fixture.manifest")
+    return FixtureSpec(db=db, uploads=uploads, manifest=manifest)
 
 
 def _string_list(value: object, where: str) -> list[str]:

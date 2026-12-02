@@ -133,13 +133,17 @@ def test_home_relative_source_expands(tmp_path, monkeypatch):
         '[stand]\nbackend = "wp-env"\n\n[test]\ncommand = ["true"]\n',
         # unknown section
         '[stand]\nbackend = "local"\n\n[test]\ncommand = ["true"]\n\n[deploy]\nx = 1\n',
-        # fixture section reserved for a later phase
-        '[stand]\nbackend = "local"\n\n[fixture]\ndb = "db.sql.gz"\n\n[test]\ncommand = ["true"]\n',
         # unknown keys
         '[stand]\nbackend = "local"\nparallel = true\n\n[test]\ncommand = ["true"]\n',
         '[stand]\nbackend = "local"\n\n[source]\nsymlink = true\n\n[test]\ncommand = ["true"]\n',
         '[stand]\nbackend = "local"\n\n[seed]\ncommand = ["true"]\nretries = 2\n\n[test]\ncommand = ["true"]\n',
         '[stand]\nbackend = "local"\n\n[test]\ncommand = ["true"]\nnoop = "x"\n',
+        # plugins are ddev-only
+        '[stand]\nbackend = "local"\n\n[source]\nplugins = ["/tmp/some-plugin"]\n\n[test]\ncommand = ["true"]\n',
+        # plugins entries must be strings
+        '[stand]\nbackend = "ddev"\n\n[source]\nplugins = [42]\n\n[test]\ncommand = ["true"]\n',
+        # fixture paths must be strings
+        '[stand]\nbackend = "ddev"\n\n[fixture]\ndb = 5\n\n[test]\ncommand = ["true"]\n',
         # bad enum
         '[stand]\nbackend = "local"\nkeep_artifacts = "sometimes"\n\n[test]\ncommand = ["true"]\n',
         # bad duration
@@ -172,13 +176,14 @@ def test_ddev_backend_is_accepted(tmp_path):
     assert profile.backend == "ddev"
 
 
-def test_fixture_section_error_names_the_fixtures_phase(tmp_path):
+def test_fixture_section_now_supported(tmp_path):
     path = _write_profile(
         tmp_path,
-        '[stand]\nbackend = "local"\n\n[fixture]\ndb = "x"\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "ddev"\n\n[fixture]\ndb = "x.sql.gz"\n\n[test]\ncommand = ["true"]\n',
     )
-    with pytest.raises(ProfileError, match="fixtures phase"):
-        load_profile_file(path)
+    profile = load_profile_file(path)
+    assert profile.fixture is not None
+    assert profile.fixture.db.name == "x.sql.gz"
 
 
 def test_invalid_toml_reported(tmp_path):

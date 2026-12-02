@@ -36,6 +36,7 @@ __all__ = [
     "TRANSITIONS",
     "is_terminal",
     "StandProfile",
+    "FixtureSpec",
     "StandInstance",
     "RunResult",
 ]
@@ -95,11 +96,29 @@ def is_terminal(state: StandState) -> bool:
 
 
 @dataclass(frozen=True)
+class FixtureSpec:
+    """Pinned fixture paths a profile imports instead of a fresh install.
+
+    Relative paths are resolved against the invocation directory at load
+    time; absent fields default to the standard fixture directory
+    (`~/.local/share/airlock/fixtures/<profile>/`), which is also where
+    `airlock stand fixture build` writes. The manifest carries checksums
+    and is mandatory for import.
+    """
+
+    db: Path
+    uploads: Path
+    manifest: Path
+
+
+@dataclass(frozen=True)
 class StandProfile:
     """Validated profile: what a stand runs and from where.
 
     `source_path` is resolved to an absolute path at load time (relative
-    paths resolve against the invocation directory). `test_env` values are
+    paths resolve against the invocation directory). `source_plugins` are
+    WordPress plugin directories copied into `wp-content/mu-plugins/` by
+    the ddev backend. `test_env` values are
     strings; secrets never go here — use `env_passthrough` names instead,
     which are read from the invocation environment at run time. `origin` is
     the TOML file the profile was loaded from, so `stand run <id>` can
@@ -117,6 +136,8 @@ class StandProfile:
     test_env: dict[str, str] = field(default_factory=dict)
     env_passthrough: tuple[str, ...] = ()
     origin: Path | None = None
+    source_plugins: tuple[Path, ...] = ()
+    fixture: FixtureSpec | None = None
 
 
 @dataclass
