@@ -234,6 +234,7 @@ afterwards. Design and phased roadmap: [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
 ```text
 airlock stand test bash        # smoke check: create → echo ok → destroy
 airlock stand test ./my.toml   # your profile: backend, source, seed, test command
+airlock stand test wordpress   # real DDEV WordPress: install → wp core is-installed → destroy
 airlock stand test my.toml --keep   # keep the stand after the run for debugging
 airlock stand up ./my.toml     # keep the stand for interactive debugging
 airlock stand run <id>         # re-run tests on it
@@ -244,7 +245,7 @@ airlock stand doctor --orphans # tools + registry consistency + work-root scan
 airlock stand prune            # repair crashed stands, clean stale leftovers
 ```
 
-Profiles are TOML with a merge chain: built-in (`bash`) < user
+Profiles are TOML with a merge chain: built-in (`bash`, `wordpress`) < user
 (`~/.config/airlock/stands/<name>.toml`) < project
 (`<project>/.airlock/stands/<name>.toml`) — tables merge recursively,
 scalars replace, and a typo in any layer is an error. Sources are copied
@@ -259,7 +260,13 @@ leaves the stand detectable by `stand doctor` and repairable by
 policy controls this); records outlive the working directory so
 `stand list`/`stand doctor` can explain what happened. Exit codes: 0 ok,
 test command's own code on failure, 2 usage/config, 3 environment/backend.
-The DDEV/WordPress backend, fixtures and CI mode are later phases.
+
+The `ddev` backend runs a real WordPress on DDEV via `dpx` (requires
+`dpx`, `ddev` and Docker): the stand's working directory becomes a DDEV
+project, WordPress is installed with an empty database, and profiles' test
+commands can call `wp ...` directly — the backend puts a shim on PATH that
+routes through `dpx ddev wp --here`. Fixtures and plugin profiles are
+later phases (ROADMAP-STANDS.md §8).
 
 ## Bootstrap: airlock sandboxes itself
 
@@ -471,6 +478,7 @@ WordPress/базу/uploads. Стенд создаётся под прогон и
 ```text
 airlock stand test bash        # дым: создать → echo ok → уничтожить
 airlock stand test ./my.toml   # свой профиль: бэкенд, source, seed, тест-команда
+airlock stand test wordpress   # настоящий DDEV WordPress: установка → wp core is-installed → уничтожение
 airlock stand test my.toml --keep   # оставить стенд после прогона для отладки
 airlock stand up ./my.toml     # оставить стенд для интерактивной отладки
 airlock stand run <id>         # прогнать тесты ещё раз
@@ -481,7 +489,7 @@ airlock stand doctor --orphans # инструменты + целостность
 airlock stand prune            # починить упавшие стенды, убрать мусор
 ```
 
-Профили в TOML с цепочкой слияния: встроенный (`bash`) < пользовательский
+Профили в TOML с цепочкой слияния: встроенные (`bash`, `wordpress`) < пользовательский
 (`~/.config/airlock/stands/<name>.toml`) < проектный
 (`<project>/.airlock/stands/<name>.toml`) — таблицы сливаются рекурсивно,
 скаляры заменяются, опечатка в любом слое — ошибка. Исходники копируются
@@ -496,8 +504,16 @@ airlock stand prune            # починить упавшие стенды, �
 `keep_artifacts`); записи реестра переживают рабочий каталог, чтобы
 `stand list`/`stand doctor` могли объяснить, что произошло. Коды выхода:
 0 — успех, код тест-команды — при падении, 2 — ошибка
-использования/конфигурации, 3 — окружение/бэкенд. DDEV/WordPress-бэкенд,
-фикстуры и CI-режим — следующие фазы.
+использования/конфигурации, 3 — окружение/бэкенд.
+
+Бэкенд `ddev` поднимает настоящий WordPress на DDEV через `dpx` (нужны
+`dpx`, `ddev` и Docker): рабочий каталог стенда становится DDEV-проектом,
+WordPress ставится на пустую базу, а тест-команды профиля могут вызывать
+`wp ...` напрямую — бэкенд кладёт шим на PATH, который уходит в
+`dpx ddev wp --here`. URL стенда использует TLD по умолчанию `ddev.site`
+(публичный wildcard-DNS на 127.0.0.1), поэтому `/etc/hosts` не трогается;
+бэкенд запускает DDEV с `DDEV_NONINTERACTIVE=true`. Фикстуры и plugin-профили —
+следующие фазы (ROADMAP-STANDS.md §8).
 
 ## Установка, обновление и удаление
 

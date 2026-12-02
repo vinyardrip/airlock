@@ -301,7 +301,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     else:
         print("  [missing] bash — required by the local backend")
         problems += 1
-    print("  [planned] ddev/dpx — not required until the DDEV backend phase")
+    for tool in ("dpx", "ddev"):
+        if shutil.which(tool):
+            print(f"  [ok] {tool} — DDEV backend")
+        else:
+            print(f"  [missing] {tool} — only needed for ddev profiles")
 
     print("[i] Registry:")
     records = list_records()

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from airlock.stands.backends.base import Backend
+from airlock.stands.backends.ddev import DdevBackend
 from airlock.stands.backends.local import LocalBackend
 from airlock.stands.models import ProfileError, StandProfile
 
@@ -12,6 +13,7 @@ __all__ = ["get_backend"]
 
 _BACKENDS: dict[str, type[Backend]] = {
     LocalBackend.name: LocalBackend,
+    DdevBackend.name: DdevBackend,
 }
 
 

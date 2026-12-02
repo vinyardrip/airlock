@@ -1,0 +1,213 @@
+"""DDEV backend: a real WordPress runtime per stand, driven through dpx.
+
+Implements ROADMAP-STANDS.md §9 (Phase 3). Every DDEV interaction goes
+through the dpx wrapper (`dpx ddev <args> --here`), except the one-time
+`ddev config` bootstrap — `dpx ddev --here` requires an existing
+`.ddev/config.yaml`. `dpx new` is not used: it derives the DDEV project
+name from the folder name, and DDEV rejects the stand id's underscore
+(hostname validation), so the backend runs the same WordPress sequence
+explicitly with a DDEV-safe project name.
+
+Project name: the stand id with underscores replaced by dashes —
+deterministic, so teardown can recover it even when the working directory
+is already gone.
+
+URL uses DDEV's default `ddev.site` TLD, not dpx's `project_tld`: every
+stand gets a fresh, never-seen hostname, and a custom TLD has no wildcard
+DNS — DDEV would try to add an `/etc/hosts` entry per stand, which needs
+interactive sudo. `*.ddev.site` is public wildcard DNS to 127.0.0.1.
+
+Backend operations run with `DDEV_NONINTERACTIVE=true`: there is no TTY
+here, so interactive fallbacks (hosts-file sudo, project pickers) must be
+skipped by DDEV rather than attempted and fail.
+
+The WordPress install is minimal on purpose (empty database, no plugins,
+no fixture): fixtures and plugin wiring are Phase 4. `wp config create`
+is not part of the sequence: DDEV's WordPress project type generates
+`wp-config.php` itself (`#ddev-generated`, loads `wp-config-ddev.php`
+with the container's DB credentials). Test/seed commands
+get a `wp` shim on PATH (`<workdir>/bin/wp` → `dpx ddev wp --here`) so a
+profile can just write `command = ["wp", "core", "is-installed"]`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from airlock.stands.backends.local import LocalBackend
+from airlock.stands.models import BackendError
+from airlock.stands.registry import artifacts_dir
+from airlock.stands.runner import run_command
+
+__all__ = ["DdevBackend", "project_name_for"]
+
+_WP_ADMIN_ARGS = (
+    "--admin_user=admin",
+    "--admin_password=admin",
+    "--admin_email=admin@example.com",
+    "--skip-email",
+)
+
+
+def project_name_for(stand_id: str) -> str:
+    """DDEV-safe project name derived from a stand id (DDEV forbids '_')."""
+    return stand_id.replace("_", "-")
+
+
+class DdevBackend(LocalBackend):
+    """WordPress stand on DDEV; one DDEV project per stand workdir."""
+
+    name = "ddev"
+
+    def prepare(self) -> None:
+        try:
+            self.workdir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise BackendError(
+                f"cannot create stand working directory {self.workdir}: {exc}"
+            ) from exc
+        (self.workdir / "logs").mkdir(exist_ok=True)
+        (self.workdir / "home").mkdir(exist_ok=True)
+
+        name = project_name_for(self.workdir.name)
+        self._ddev(
+            ["config", "--project-name", name, "--project-type", "wordpress", "--docroot", ""],
+            "ddev-config",
+        )
+        self._dpx_ddev(["start"], "ddev-start")
+        self._dpx_ddev(["wp", "core", "download"], "wp-core-download")
+        url = self.url()
+        self._dpx_ddev(
+            ["wp", "core", "install", f"--url={url}", "--title=airlock-stand", *_WP_ADMIN_ARGS],
+            "wp-core-install",
+        )
+        self._write_wp_shim()
+        if self.profile.source_path is not None:
+            self._copy_source(self.profile.source_path)
+
+    def start(self) -> None:
+        # `prepare` already started the project; this re-ensures it (fast
+        # when running, and dpx recovers a stale router TLS cert).
+        self._dpx_ddev(["start"], "ddev-start")
+
+    def stop(self, force: bool = False) -> None:
+        if (self.workdir / ".ddev" / "config.yaml").is_file():
+            self._dpx_ddev(["delete", "-Oy"], "ddev-delete")
+            return
+        if not self.workdir.exists():
+            # The workdir is gone but the project may still be registered
+            # globally. dpx would show an interactive project picker without
+            # --here, so delete by the derived name via ddev directly. The
+            # log lands in the registry artifacts (the workdir is gone).
+            name = project_name_for(self.workdir.name)
+            log = artifacts_dir(self.workdir.name) / "ddev-delete.log"
+            result = run_command(
+                ["ddev", "delete", "-Oy", name],
+                cwd=self.workdir.parent,
+                env=_op_env(),
+                timeout=self.profile.timeout_seconds,
+                log_path=log,
+            )
+            if result.exit_code == 0:
+                return
+            output = log.read_text(encoding="utf-8", errors="replace").lower()
+            if "could not find project" in output:
+                return  # never registered: nothing to clean
+            raise BackendError(
+                f"ddev delete failed with exit code {result.exit_code} (log: {log})"
+            )
+        # Workdir exists but was never configured: nothing to tear down.
+
+    def url(self) -> str | None:
+        url = self._describe_url()
+        return url or self._derived_url()
+
+    # --- internals -----------------------------------------------------------
+
+    def _dpx_cmd(self, ddev_args: list[str]) -> list[str]:
+        return ["dpx", "ddev", *ddev_args, "--here"]
+
+    def _log_path(self, slug: str) -> Path:
+        return self.workdir / "logs" / f"{slug}.log"
+
+    def _dpx_ddev(self, ddev_args: list[str], slug: str) -> None:
+        self._check_step(slug, self._execute(self._dpx_cmd(ddev_args), slug))
+
+    def _ddev(self, ddev_args: list[str], slug: str) -> None:
+        self._check_step(slug, self._execute(["ddev", *ddev_args], slug))
+
+    def _check_step(self, slug: str, result) -> None:
+        if result.exit_code == 0 and not result.timed_out:
+            return
+        log = self._log_path(slug)
+        detail = ""
+        try:
+            lines = [
+                line for line in log.read_text(
+                    encoding="utf-8", errors="replace"
+                ).splitlines()
+                if line.strip()
+            ]
+            if lines:
+                detail = " | " + " | ".join(lines[-3:])
+        except OSError:
+            pass
+        raise BackendError(
+            f"{slug} {'timed out' if result.timed_out else 'failed'} with "
+            f"exit code {result.exit_code} (log: {log}){detail}"
+        )
+
+    def _execute(self, cmd: list[str], slug: str):
+        # Backend operations inherit the full environment: dpx/ddev need
+        # HOME (~/.ddev), docker credentials and PATH overrides of the
+        # invocation shell. Only the *test command* gets the allowlist.
+        # DDEV_NONINTERACTIVE keeps DDEV from attempting interactive
+        # fallbacks (hosts-file sudo) that cannot work without a TTY.
+        return run_command(
+            cmd,
+            cwd=self.workdir,
+            env=_op_env(),
+            timeout=self.profile.timeout_seconds,
+            log_path=self._log_path(slug),
+        )
+
+    def _write_wp_shim(self) -> None:
+        bin_dir = self.workdir / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        shim = bin_dir / "wp"
+        real_home = Path.home()
+        shim.write_text(
+            f"#!/usr/bin/env bash\nexec env HOME={_shell_quote(real_home)} "
+            "DDEV_NONINTERACTIVE=true dpx ddev wp \"$@\" --here\n",
+            encoding="utf-8",
+        )
+        shim.chmod(0o755)
+
+    def _describe_url(self) -> str | None:
+        log = self._log_path("ddev-describe")
+        result = self._execute(self._dpx_cmd(["describe", "-j"]), "ddev-describe")
+        if result.exit_code != 0:
+            return None
+        try:
+            data = json.loads(log.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        raw = data.get("raw")
+        if isinstance(raw, dict) and isinstance(raw.get("primary_url"), str):
+            return raw["primary_url"]
+        if isinstance(data.get("primary_url"), str):
+            return data["primary_url"]
+        return None
+
+    def _derived_url(self) -> str:
+        return f"https://{project_name_for(self.workdir.name)}.ddev.site"
+
+
+def _op_env() -> dict[str, str]:
+    return {**os.environ, "DDEV_NONINTERACTIVE": "true"}
+
+
+def _shell_quote(path: Path) -> str:
+    return "'" + str(path).replace("'", "'\\''") + "'"

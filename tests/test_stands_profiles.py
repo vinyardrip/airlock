@@ -131,8 +131,6 @@ def test_home_relative_source_expands(tmp_path, monkeypatch):
         '[test]\ncommand = ["true"]\n',
         # unknown backend
         '[stand]\nbackend = "wp-env"\n\n[test]\ncommand = ["true"]\n',
-        # planned backend
-        '[stand]\nbackend = "ddev"\n\n[test]\ncommand = ["true"]\n',
         # unknown section
         '[stand]\nbackend = "local"\n\n[test]\ncommand = ["true"]\n\n[deploy]\nx = 1\n',
         # fixture section reserved for a later phase
@@ -158,12 +156,20 @@ def test_invalid_profiles_rejected(tmp_path, body):
         load_profile_file(path)
 
 
-def test_unknown_backend_error_points_at_roadmap(tmp_path):
+def test_unknown_backend_error_lists_available(tmp_path):
+    path = _write_profile(
+        tmp_path, '[stand]\nbackend = "wp-env"\n\n[test]\ncommand = ["true"]\n'
+    )
+    with pytest.raises(ProfileError, match=r"available: local, ddev"):
+        load_profile_file(path)
+
+
+def test_ddev_backend_is_accepted(tmp_path):
     path = _write_profile(
         tmp_path, '[stand]\nbackend = "ddev"\n\n[test]\ncommand = ["true"]\n'
     )
-    with pytest.raises(ProfileError, match="planned for a later phase"):
-        load_profile_file(path)
+    profile = load_profile_file(path)
+    assert profile.backend == "ddev"
 
 
 def test_fixture_section_error_names_the_fixtures_phase(tmp_path):

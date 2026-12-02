@@ -1,0 +1,10 @@
+# Minimal WordPress stand (Phase 3): a real DDEV runtime per run with an
+# empty database. Fixtures and plugin wiring come with Phase 4 — see
+# ROADMAP-STANDS.md §8. The backend provides the `wp` shim on PATH.
+[stand]
+backend = "ddev"
+timeout = "15m"
+keep_artifacts = "on-failure"
+
+[test]
+command = ["wp", "core", "is-installed"]

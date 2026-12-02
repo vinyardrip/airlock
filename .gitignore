@@ -19,6 +19,9 @@ htmlcov/
 # Airlock sandbox (safety net)
 .sandbox/
 
+# dpx writes a debug.log into its cwd
+.dpx/
+
 # OS / editors
 .DS_Store
 .idea/

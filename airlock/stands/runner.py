@@ -40,6 +40,13 @@ def build_env(
 ) -> dict[str, str]:
     """Build the isolated environment for the test command."""
     env = {key: os.environ[key] for key in ALLOWED_ENV if key in os.environ}
+    path_entries = env.get("PATH", os.defpath).split(os.pathsep)
+    # Backends may provide command shims (e.g. the DDEV backend's `wp`);
+    # they take precedence over the invocation PATH.
+    bin_dir = workdir / "bin"
+    if bin_dir.is_dir():
+        path_entries.insert(0, str(bin_dir))
+    env["PATH"] = os.pathsep.join(path_entries)
     env["HOME"] = str(workdir / "home")
     env["AIRLOCK_STAND_ID"] = instance.id
     env["AIRLOCK_STAND_PROFILE"] = instance.profile

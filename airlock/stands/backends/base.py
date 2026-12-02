@@ -1,9 +1,9 @@
 """Backend protocol: prepare/start/stop a stand's runtime.
 
 A backend owns everything outside the state machine: creating the working
-directory layout, bringing the runtime up (local process tree today, DDEV
-later) and tearing it down. The local backend has no server and no
-`stop` action; the DDEV backend will own its project lifecycle here.
+directory layout, bringing the runtime up (a local process tree or a DDEV
+WordPress project) and tearing it down. The local backend has no server and
+no `stop` action; the DDEV backend owns its project lifecycle here.
 """
 
 from __future__ import annotations

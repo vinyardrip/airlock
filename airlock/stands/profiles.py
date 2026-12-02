@@ -42,7 +42,7 @@ __all__ = [
 
 _BUILTIN_DIR = Path(__file__).parent / "profiles"
 
-VALID_BACKENDS = ("local",)  # ddev arrives with Phase 3 (ROADMAP-STANDS.md §11)
+VALID_BACKENDS = ("local", "ddev")  # ddev: ROADMAP-STANDS.md §9 / Phase 3
 
 VALID_KEEP_ARTIFACTS = ("always", "on-failure", "never")
 
@@ -221,8 +221,8 @@ def _build_profile(
     if backend not in VALID_BACKENDS:
         raise ProfileError(
             f"{display}: unknown backend {backend!r} "
-            f"(available: {', '.join(VALID_BACKENDS)}; ddev is planned for a "
-            "later phase, see ROADMAP-STANDS.md §11)"
+            f"(available: {', '.join(VALID_BACKENDS)}; "
+            "see ROADMAP-STANDS.md §7)"
         )
     timeout_seconds = parse_duration(stand.get("timeout", "10m"))
     keep_artifacts = stand.get("keep_artifacts", "on-failure")
