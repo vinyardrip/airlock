@@ -1,0 +1,137 @@
+# Профили стендов: TOML-схема
+
+Cookbook airlock. Профиль декларативно описывает бэкенд, источник, фикстуру,
+сид и тест-команду — без спрятанной shell-логики.
+
+## Слои слияния
+
+```text
+CLI-флаги и stack-флаги > проектный профиль > пользовательский профиль > встроенный
+```
+
+- встроенные: `bash`, `wordpress` (`airlock/stands/profiles/`);
+- пользовательские: `~/.config/airlock/stands/<name>.toml`;
+- проектные: `<проект>/.airlock/stands/<name>.toml`.
+
+Таблицы сливаются рекурсивно, скаляры и списки заменяются целиком. Опечатка в
+ключе любого слоя — ошибка загрузки, а не молчаливое игнорирование. Секция
+`[backend]` с переопределениями бэкенда пока не поддерживается (ошибка
+загрузки).
+
+## Схема
+
+```toml
+[stand]
+backend = "ddev"               # обязателен: "local" | "ddev"
+timeout = "30m"                # таймаут прогона ("2m", "15m", ...; по умолчанию 10m)
+keep_artifacts = "on-failure"  # "always" | "on-failure" | "never" (по умолчанию on-failure)
+
+[source]
+# Каталог, копируемый в корень стенда (никогда не симлинк — тест не может
+# писать в источник).
+path = "tests/wp"
+exclude = [".git", "node_modules"]
+# Только для ddev: репозитории mu-плагинов (deploy — см. mu-plugins.md)
+plugins = [
+  "~/projects/work/plugins/mu-plugins/cfs_next",
+  "~/projects/work/plugins/mu-plugins/block-composer",
+]
+
+[fixture]
+# Пустая секция = пути по умолчанию: ~/.local/share/airlock/fixtures/<имя>/
+db = "fixtures/wordpress/db.sql.gz"
+uploads = "fixtures/wordpress/uploads.tar.gz"
+manifest = "fixtures/wordpress/manifest.toml"
+# Подробно — fixtures.md
+
+[seed]
+# Выполняется один раз при создании стенда (и при сборке фикстуры).
+# При импорте фикстуры пропускается — сид уже запечён в снапшот.
+command = ["wp", "eval-file", "seed.php"]
+
+[test]
+command = ["wp", "eval-file", "smoke.php"]  # обязательна
+env = { WP_DEBUG = "1" }                    # значения — строки, кавычуйте
+env_passthrough = ["MY_TOKEN"]              # секреты — только отсюда; в stand.json не попадают
+```
+
+## Окружение тест-команды
+
+Окружение allowlist-ное: `PATH`, `TERM`, локаль, стенд-локальный `HOME` и:
+
+| Переменная | Значение |
+| --- | --- |
+| `AIRLOCK_STAND_ID` | id стенда |
+| `AIRLOCK_STAND_PROFILE` | имя профиля |
+| `AIRLOCK_STAND_BACKEND` | `local` / `ddev` |
+| `AIRLOCK_STAND_DIR` | рабочий каталог стенда |
+| `AIRLOCK_STAND_URL` | URL стенда (когда есть) |
+| `AIRLOCK_STAND_ARTIFACTS` | каталог артефактов |
+
+Для ddev-профиля бэкенд кладёт в `PATH` стенд-локальный `bin/`: команды `wp` и
+`ddev` работают напрямую (обе идут через `dpx`). Playwright и прочий
+host-side инструмент — на хосте, к WordPress — по `AIRLOCK_STAND_URL`.
+
+## Stack-флаги вместо имени профиля
+
+Один флаг рантайма + максимум один фреймворк-флаг резолвятся в имя профиля;
+дальше работает обычная цепочка слияния (проектный/пользовательский слои
+перекрывают):
+
+```text
+-bash                               → bash
+-php -wordpress                     → wordpress
+-py, -node, -php                    → python, node, php   (фаза 7, пока отклоняются)
+-php -laravel/-joomla/-drupal/-typo3 → php-*              (фаза 7, пока отклоняются)
+```
+
+Незадеплоенные комбинации видны в `airlock stand --help`, но отклоняются с
+ошибкой-указанием на фазу. Смешивать имя профиля и флаги нельзя:
+`stand test bash -php` — ошибка использования.
+
+## Примеры
+
+Встроенный `wordpress`:
+
+```toml
+[stand]
+backend = "ddev"
+timeout = "15m"
+keep_artifacts = "on-failure"
+
+[test]
+command = ["wp", "core", "is-installed"]
+```
+
+Рабочий пользовательский `~/.config/airlock/stands/wp-plugins.toml`
+(WordPress + три mu-плагина + фикстура):
+
+```toml
+[stand]
+backend = "ddev"
+
+[source]
+# harness-скрипты копируются в корень стенда — доступны `wp eval-file` в контейнере
+path = "/home/erip/projects/work/plugins/airlock-harness"
+plugins = [
+  "/home/erip/projects/work/plugins/mu-plugins/cfs_next",
+  "/home/erip/projects/work/plugins/mu-plugins/block-composer",
+  "/home/erip/projects/work/plugins/mu-plugins/furniture-constructor",
+]
+
+[fixture]   # пусто = пути по умолчанию
+
+[seed]
+command = ["wp", "eval-file", "seed.php"]
+
+[test]
+command = ["wp", "eval-file", "smoke.php"]
+```
+
+## Правила валидации, о которых стоит помнить
+
+- `source.plugins` требует бэкенда `ddev` (local-профиль с плагинами — ошибка).
+- `[test].command` обязательна и не пуста; `test.env` — только строковые
+  значения (числа и булевы — ошибка, кавычуйте).
+- Секреты — через `test.env_passthrough`; в `stand.json` они не пишутся.
+- `[backend]`-секция с переопределениями пока не поддерживается.
