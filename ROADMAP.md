@@ -4,6 +4,9 @@ Everything here is backlog — not scheduled, not promised. Completed work and
 the reasoning behind it live in [ARCHITECTURE.md](ARCHITECTURE.md) and
 `.ck/PLAN.md`.
 
+The sandbox backlog below is separate from the proposed runtime stands; see
+[ROADMAP-STANDS.md](ROADMAP-STANDS.md) for the multi-stack test stand plan.
+
 ## Backlog
 
 - **`mise.toml` full support** — version ranges (`python = ">=3.11,<4"`),
@@ -33,5 +36,6 @@ the reasoning behind it live in [ARCHITECTURE.md](ARCHITECTURE.md) and
   reaches GitHub (see ARCHITECTURE.md).
 - **Untrusted repositories** — the threat model is accidental damage, not
   adversarial code; do not point `airlock enter` at repos you do not trust.
-- **CI usage** — `airlock` is an interactive developer tool, not a CI matrix
-  runner.
+- **CI usage for sandboxes** — sandboxes are an interactive developer tool,
+  not a CI matrix runner. Stands may get a `--ci` mode later; see
+  [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
