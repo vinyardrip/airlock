@@ -1,9 +1,10 @@
 """CLI for `airlock stand` — the disposable-runtime command group.
 
-Implements the Phase 0 contract from ROADMAP-STANDS.md §4: the full command
-surface is visible in `--help`, implemented commands work (Phase 1: list,
-up, run, test, down, doctor with the local backend), and commands reserved
-for later phases print a pointing error instead of failing silently.
+Implements the contract from ROADMAP-STANDS.md §4: the full command surface
+is visible in `--help`, and commands reserved for later phases print a
+pointing error instead of failing silently. Implemented today (Phases 1–2):
+list, up, run, test (+ `--keep`), down, shell-planned, status, logs (+ `-f`),
+doctor (+ `--orphans`), prune (+ `--dry-run`) — all with the local backend.
 
 Exit codes (§4): 0 success, 1 test failure, 2 usage/config error,
 3 environment/backend error. A failing test command's exit code is passed
@@ -16,6 +17,7 @@ from __future__ import annotations
 import argparse
 import shutil
 import sys
+import time
 from pathlib import Path
 
 from airlock.stands.lifecycle import create_stand, destroy_stand, run_on_stand, test_profile
@@ -28,8 +30,15 @@ from airlock.stands.models import (
 )
 from airlock.stands.profiles import resolve_profile
 from airlock.stands.registry import (
+    artifacts_path,
+    delete_record,
+    format_age,
     list_records,
     format_stand_table,
+    lock_is_free,
+    read_record,
+    record_dir,
+    unrecorded_workdirs,
 )
 
 __all__ = ["add_stand_parser", "cmd_stand"]
@@ -39,19 +48,15 @@ lifecycle: creating -> starting -> seeding -> ready -> running -> collecting
            -> stopping -> destroyed (failure marks a stand `failed`; a stuck
            cleanup marks it `orphan`)
 
+profiles: built-in, or user (~/.config/airlock/stands/<name>.toml), or
+project (<project>/.airlock/stands/<name>.toml); project overrides user
+overrides built-in; or an explicit TOML file. Schema and phases:
+ROADMAP-STANDS.md
+
 exit codes: 0 ok, 1 test failure, 2 usage/config, 3 environment/backend;
-a test command's own exit code is passed through
+a test command's own exit code is passed through"""
 
-profiles: built-in (see `stand doctor`) or a TOML file; schema and phases:
-ROADMAP-STANDS.md"""
-
-_PLANNED_PHASES = {
-    "shell": 2,
-    "status": 2,
-    "logs": 2,
-    "prune": 2,
-    "fixture": 4,
-}
+_PLANNED = {"shell": "a later phase", "fixture": "phase 4"}
 
 
 _PARSER: argparse.ArgumentParser | None = None
@@ -68,9 +73,12 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
     subs.add_parser("list", help="List stands (profile, id, state, URL, age, directory)")
 
     up = subs.add_parser("up", help="Create a stand and leave it running for debugging")
-    up.add_argument("profile", help="Built-in profile name or TOML file")
+    up.add_argument("profile", help="Profile name (built-in/user/project) or TOML file")
     up.add_argument("--id", help="Explicit stand id (default: <profile>-<ts>-<hex>)")
-    up.add_argument("--keep", action="store_true", help=argparse.SUPPRESS)
+    up.add_argument(
+        "--keep", action="store_true",
+        help="No-op: up always keeps the stand (contract symmetry)",
+    )
 
     run = subs.add_parser("run", help="Run the test command on a stand id (or a fresh stand)")
     run.add_argument("target", help="Stand id (substring ok) or profile name/file")
@@ -78,8 +86,11 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
     test = subs.add_parser(
         "test", help="Ephemeral path: create -> run -> destroy; returns the test exit code"
     )
-    test.add_argument("profile", help="Built-in profile name or TOML file")
-    test.add_argument("--keep", action="store_true", help=argparse.SUPPRESS)
+    test.add_argument("profile", help="Profile name (built-in/user/project) or TOML file")
+    test.add_argument(
+        "--keep", action="store_true",
+        help="Keep the stand after the run for interactive debugging",
+    )
     test.add_argument("--ci", action="store_true", help=argparse.SUPPRESS)
     test.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
 
@@ -97,11 +108,20 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
     logs.add_argument("stand", help="Stand id")
     logs.add_argument("-f", "--follow", action="store_true")
 
-    doctor = subs.add_parser("doctor", help="Check backend tools and registry consistency")
-    doctor.add_argument("--orphans", action="store_true", help=argparse.SUPPRESS)
+    doctor = subs.add_parser(
+        "doctor", help="Check backend tools and registry consistency"
+    )
+    doctor.add_argument(
+        "--orphans", action="store_true",
+        help="Also scan the work root for directories without a record",
+    )
 
-    prune = subs.add_parser("prune", help="Remove stale records and backend leftovers")
-    prune.add_argument("--dry-run", action="store_true")
+    prune = subs.add_parser(
+        "prune", help="Repair crashed stands and remove stale metadata and leftovers"
+    )
+    prune.add_argument(
+        "--dry-run", action="store_true", help="Print the actions without executing"
+    )
 
     fixture = subs.add_parser("fixture", help="Build and inspect immutable fixtures")
     fixture_subs = fixture.add_subparsers(dest="fixture_command", metavar="<command>")
@@ -131,9 +151,9 @@ def cmd_stand(args: argparse.Namespace) -> int:
 
 
 def _planned(command: str) -> int:
-    phase = _PLANNED_PHASES[command]
+    when = _PLANNED[command]
     print(
-        f"[err] 'airlock stand {command}' is planned for phase {phase}; "
+        f"[err] 'airlock stand {command}' is planned for {when}; "
         "see ROADMAP-STANDS.md §11.",
         file=sys.stderr,
     )
@@ -141,8 +161,8 @@ def _planned(command: str) -> int:
 
 
 def _refuse_planned_flags(args: argparse.Namespace) -> int | None:
-    for flag, phase in (("--keep", 2), ("--ci", 6), ("--json", 6)):
-        if getattr(args, flag.lstrip("-").replace("-", "_"), False):
+    for flag, phase in (("--ci", 6), ("--json", 6)):
+        if getattr(args, flag.lstrip("-"), False):
             print(
                 f"[err] '{flag}' is planned for phase {phase}; "
                 "see ROADMAP-STANDS.md §11.",
@@ -162,9 +182,6 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_up(args: argparse.Namespace) -> int:
-    refused = _refuse_planned_flags(args)
-    if refused is not None:
-        return refused
     profile = resolve_profile(args.profile)
     instance = create_stand(profile, stand_id=args.id)
     print(f"[i] Stand {instance.id} ready (profile: {profile.name})")
@@ -197,11 +214,11 @@ def _cmd_test(args: argparse.Namespace) -> int:
     if refused is not None:
         return refused
     profile = resolve_profile(args.profile)
-    return _ephemeral_run(profile)
+    return _ephemeral_run(profile, keep=args.keep)
 
 
-def _ephemeral_run(profile) -> int:
-    code, instance, cleanup_failed = test_profile(profile)
+def _ephemeral_run(profile, keep: bool = False) -> int:
+    code, instance, cleanup_failed = test_profile(profile, keep=keep)
     if cleanup_failed:
         print(
             f"[!] Cleanup failed; stand {instance.id} marked orphan. "
@@ -209,6 +226,17 @@ def _ephemeral_run(profile) -> int:
             f"or remove: rm -rf {instance.workdir}",
             file=sys.stderr,
         )
+    elif keep:
+        if instance.state is StandState.READY:
+            print(f"[i] Stand {instance.id} (profile: {profile.name}) kept for debugging")
+            print(f"[i] Working directory: {instance.workdir}")
+            print(f"[i] Re-run: airlock stand run {instance.id}")
+            print(f"[i] Destroy: airlock stand down {instance.id}")
+        else:
+            print(
+                f"[i] Stand {instance.id} kept (state: {instance.state.value}, "
+                f"workdir: {instance.workdir})"
+            )
     else:
         print(f"[i] Stand {instance.id} (profile: {profile.name}) destroyed")
     if code == 0:
@@ -265,13 +293,6 @@ def _cmd_down(args: argparse.Namespace) -> int:
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
-    if args.orphans:
-        print(
-            "[err] '--orphans' (DDEV orphan scan) is planned for phase 2; "
-            "see ROADMAP-STANDS.md §11.",
-            file=sys.stderr,
-        )
-        return 2
     problems = 0
 
     print("[i] Backend tools:")
@@ -286,7 +307,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     records = list_records()
     if not records:
         print("  (empty)")
-        return 0 if problems == 0 else 3
     for record in records:
         workdir = Path(record.workdir)
         exists = workdir.exists()
@@ -298,20 +318,26 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             problems += 1
             print(
                 f"  [orphan] {record.id} — cleanup pending; "
-                f"'airlock stand down {record.id} --force' or rm -rf {record.workdir}"
+                f"'airlock stand down {record.id} --force' or 'airlock stand prune'"
+            )
+        elif _operation_crashed(record):
+            problems += 1
+            print(
+                f"  [stale] {record.id} state={state} but no live process holds "
+                f"the lock — a run died mid-flight? "
+                f"'airlock stand down {record.id} --force' or 'airlock stand prune'"
             )
         elif not is_terminal(record.state) and not exists:
             problems += 1
             print(
                 f"  [stale] {record.id} state={state} but working directory "
-                f"missing — a run died mid-flight? "
-                f"'airlock stand down {record.id} --force'"
+                f"missing — 'airlock stand down {record.id} --force'"
             )
         elif record.state is StandState.DESTROYED and exists:
             problems += 1
             print(
                 f"  [leftover] {record.id} destroyed but directory remains: "
-                f"{record.workdir} — remove manually"
+                f"{record.workdir} — 'airlock stand prune'"
             )
         elif record.state is StandState.FAILED:
             print(f"  [ok] {record.id} state=failed — 'down' finishes cleanup")
@@ -319,14 +345,179 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         else:
             detail = ", workdir present" if exists else ""
             print(f"  [ok] {record.id} state={state}{detail}")
+
+    if args.orphans:
+        print("[i] Work root scan:")
+        orphans = unrecorded_workdirs()
+        if not orphans:
+            print("  (no unrecorded working directories)")
+        for path in orphans:
+            problems += 1
+            print(
+                f"  [orphan-dir] {path} — no record; 'airlock stand prune' "
+                "removes it"
+            )
+
     return 0 if problems == 0 else 3
+
+
+def _operation_crashed(record) -> bool:
+    """Non-terminal state whose owning process died (lock released)."""
+    operation_states = {
+        StandState.CREATING,
+        StandState.STARTING,
+        StandState.SEEDING,
+        StandState.RUNNING,
+        StandState.COLLECTING,
+        StandState.STOPPING,
+    }
+    return record.state in operation_states and lock_is_free(record.id)
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    record = _resolve_record(args.stand)
+    if record is None:
+        raise ProfileError(f"no stand matches '{args.stand}'")
+
+    workdir = Path(record.workdir)
+    artifacts = artifacts_path(record.id)
+    artifact_count = sum(1 for _ in artifacts.iterdir()) if artifacts.is_dir() else 0
+    locked = not lock_is_free(record.id)
+    print(f"[i] Stand {record.id}")
+    print(f"    Profile:    {record.profile}")
+    print(f"    Backend:    {record.backend}")
+    print(f"    State:      {record.state.value}")
+    print(f"    URL:        {record.url or '-'}")
+    print(
+        f"    Workdir:    {record.workdir} "
+        f"({'present' if workdir.exists() else 'missing'})"
+    )
+    print(f"    Created:    {record.created_at} (age {format_age(record.created_at)})")
+    print(f"    Runs:       {record.runs}")
+    print(f"    Last exit:  {'-' if record.exit_code is None else record.exit_code}")
+    print(f"    Last error: {record.last_error or '-'}")
+    print(f"    Artifacts:  {artifacts} ({artifact_count} file(s))")
+    print(f"    Lock:       {'held by another process' if locked else 'free'}")
+    if record.profile_source:
+        print(f"    Profile src: {record.profile_source}")
+    print(f"    Record:     {record_dir(record.id) / 'stand.json'}")
+    return 0
+
+
+def _find_run_log(record) -> Path | None:
+    """Freshest run log: live workdir first, then preserved artifacts."""
+    candidates = (
+        Path(record.workdir) / "logs" / "run.log",
+        record_dir(record.id) / "artifacts" / "run.log",
+    )
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def _cmd_logs(args: argparse.Namespace) -> int:
+    record = _resolve_record(args.stand)
+    if record is None:
+        raise ProfileError(f"no stand matches '{args.stand}'")
+    log = _find_run_log(record)
+    if log is None:
+        raise ProfileError(
+            f"no run log for stand {record.id} (state: {record.state.value}); "
+            "logs are kept on failure (keep_artifacts) or while the working "
+            "directory exists"
+        )
+    if not args.follow:
+        print(log.read_text(encoding="utf-8"), end="" if log.read_bytes().endswith(b"\n") else "\n")
+        return 0
+
+    # Follow: stream new bytes until the run is over (state leaves RUNNING).
+    offset = 0
+    running = not is_terminal(record.state) and record.state is not StandState.READY
+    try:
+        with log.open("r", encoding="utf-8", errors="replace") as fh:
+            while True:
+                fh.seek(offset)
+                chunk = fh.read()
+                if chunk:
+                    print(chunk, end="")
+                    offset += len(chunk)
+                record = read_record(record.id)
+                running = (
+                    record is not None
+                    and record.state is StandState.RUNNING
+                )
+                if not chunk and not running:
+                    break
+                time.sleep(0.3)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _cmd_prune(args: argparse.Namespace) -> int:
+    """Repair crashed stands and remove stale metadata / backend leftovers.
+
+    Targets: crashed non-terminal stands (no live lock holder) and orphans
+    → repaired via `down`; corrupt records → deleted; destroyed stands with
+    leftover workdirs and unrecorded work directories → deleted. Healthy
+    stands (ready/in-use) are never touched.
+    """
+    actions: list[tuple[str, callable]] = []
+    for record in list_records():
+        workdir = Path(record.workdir)
+        if record.state is StandState.CORRUPT:
+            actions.append(
+                (f"remove corrupt record {record.id}", lambda rid=record.id: delete_record(rid))
+            )
+        elif record.state is StandState.ORPHAN or (
+            _operation_crashed(record)
+        ):
+            actions.append(
+                (
+                    f"repair {record.id} (state: {record.state.value}) via down",
+                    lambda rid=record.id: destroy_stand(rid),
+                )
+            )
+        elif record.state is StandState.DESTROYED and workdir.exists():
+            actions.append(
+                (
+                    f"remove leftover workdir of destroyed {record.id}: {record.workdir}",
+                    lambda wd=workdir: shutil.rmtree(wd),
+                )
+            )
+    for path in unrecorded_workdirs():
+        actions.append(
+            (
+                f"remove unrecorded working directory: {path}",
+                lambda p=path: shutil.rmtree(p),
+            )
+        )
+
+    if not actions:
+        print("[i] Nothing to prune.")
+        return 0
+    if args.dry_run:
+        print("[i] Would execute (dry run):")
+        for description, _fn in actions:
+            print(f"  - {description}")
+        return 0
+
+    failures = 0
+    for description, fn in actions:
+        try:
+            fn()
+            print(f"[i] Pruned: {description}")
+        except (BackendError, ProfileError, OSError) as exc:
+            failures += 1
+            print(f"[!] Prune failed ({description}): {exc}", file=sys.stderr)
+    if failures:
+        return 3
+    return 0
 
 
 # Planned commands: visible in --help (Phase 0 contract), pointing errors now.
 def _cmd_shell(args): return _planned("shell")
-def _cmd_status(args): return _planned("status")
-def _cmd_logs(args): return _planned("logs")
-def _cmd_prune(args): return _planned("prune")
 def _cmd_fixture(args): return _planned("fixture")
 
 

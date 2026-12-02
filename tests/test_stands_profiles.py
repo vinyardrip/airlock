@@ -7,6 +7,7 @@ import pytest
 
 from airlock.stands.models import ProfileError
 from airlock.stands.profiles import (
+    available_profile_names,
     built_in_profile_names,
     load_profile_file,
     parse_duration,
@@ -192,7 +193,9 @@ def test_resolve_builtin_bash():
     assert profile.name == "bash"
     assert profile.backend == "local"
     assert profile.test_command == ("bash", "-c", "echo ok")
-    assert profile.origin is not None and profile.origin.is_file()
+    # Name-based profiles re-resolve through the merge chain on later runs,
+    # so no origin file is pinned (records store the name, not the path).
+    assert profile.origin is None
 
 
 def test_resolve_unknown_lists_builtins():
@@ -212,3 +215,88 @@ def test_resolve_bare_existing_filename(tmp_path, monkeypatch):
     _write_profile(tmp_path, MINIMAL, name="local.toml")
     profile = resolve_profile("local.toml")
     assert profile.name == "local"
+
+
+# --- merge chain: built-in < user < project --------------------------------------------
+
+USER_OVERRIDE = '[stand]\nbackend = "local"\ntimeout = "5m"\nkeep_artifacts = "always"\n'
+PROJECT_OVERRIDE = '[stand]\ntimeout = "90s"\n'
+
+BUILTIN_BASH_TIMEOUT = 120  # bash.toml ships timeout = "2m"
+
+
+def _merge_env(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (user_dir := home / ".config" / "airlock" / "stands").mkdir(parents=True)
+    (user_dir / "bash.toml").write_text(USER_OVERRIDE, encoding="utf-8")
+    project = tmp_path / "proj"
+    (proj_dir := project / ".airlock" / "stands").mkdir(parents=True)
+    (proj_dir / "bash.toml").write_text(PROJECT_OVERRIDE, encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    return user_dir, proj_dir
+
+
+def test_merge_project_overrides_user_and_builtin(tmp_path, monkeypatch):
+    _merge_env(tmp_path, monkeypatch)
+
+    profile = resolve_profile("bash", project_root=tmp_path / "proj")
+
+    # Scalar fields replace; everything the project layer omits survives.
+    assert profile.timeout_seconds == 90
+    assert profile.keep_artifacts == "always"  # from the user layer
+    assert profile.test_command == ("bash", "-c", "echo ok")  # built-in
+
+
+def test_merge_user_overrides_builtin_when_no_project_layer(tmp_path, monkeypatch):
+    _merge_env(tmp_path, monkeypatch)
+
+    profile = resolve_profile("bash", project_root=tmp_path / "absent")
+
+    assert profile.timeout_seconds == 300
+    assert profile.keep_artifacts == "always"
+
+
+def test_merge_without_layers_is_builtin(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    (tmp_path / "empty-home").mkdir()
+    monkeypatch.chdir(tmp_path)  # no project root either
+
+    profile = resolve_profile("bash")
+
+    assert profile.timeout_seconds == BUILTIN_BASH_TIMEOUT
+    assert profile.keep_artifacts == "on-failure"
+
+
+def test_merge_typo_in_any_layer_is_rejected(tmp_path, monkeypatch):
+    _merge_env(tmp_path, monkeypatch)
+    user_dir = tmp_path / "home" / ".config" / "airlock" / "stands"
+    (user_dir / "bash.toml").write_text(
+        '[stand]\ntimeout = "5m"\nkeep_artifacts = "always"\nparallel = true\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ProfileError, match="unknown key stand.parallel"):
+        resolve_profile("bash", project_root=tmp_path / "proj")
+
+
+def test_available_names_includes_user_and_project(tmp_path, monkeypatch):
+    _merge_env(tmp_path, monkeypatch)
+    (tmp_path / "home" / ".config" / "airlock" / "stands" / "mine.toml").write_text(
+        MINIMAL, encoding="utf-8"
+    )
+    (tmp_path / "proj" / ".airlock" / "stands" / "shared.toml").write_text(
+        MINIMAL, encoding="utf-8"
+    )
+
+    names = available_profile_names(
+        home=tmp_path / "home", project_root=tmp_path / "proj"
+    )
+
+    assert {"bash", "mine", "shared"} <= set(names)
+
+
+def test_unknown_name_error_lists_project_names(tmp_path, monkeypatch):
+    _merge_env(tmp_path, monkeypatch)
+
+    with pytest.raises(ProfileError, match="bash"):
+        resolve_profile("nope", project_root=tmp_path / "proj")

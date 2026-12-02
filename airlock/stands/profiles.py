@@ -1,17 +1,25 @@
-"""Profile loading, validation and resolution.
+"""Profile loading, validation, resolution and merge priority.
 
 Profiles are TOML (stdlib `tomllib`, Python 3.11+). Resolution order per
-ROADMAP-STANDS.md §7 (CLI flags > project profile > user profile > built-in);
-only built-in profiles and explicit file paths exist in Phase 1 — the
-user/project layers arrive with Phase 2.
+ROADMAP-STANDS.md §7:
+
+    CLI flags > project profile > user profile > built-in values
+
+- project profile: `<project>/.airlock/stands/<name>.toml`
+- user profile:    `~/.config/airlock/stands/<name>.toml`
+- built-in:        shipped in `airlock/stands/profiles/<name>.toml`
+
+A `<profile>` argument is either one of those names or an explicit TOML file
+path. Name resolution merges all existing layers bottom-up: tables merge
+recursively, scalars and lists replace. Each layer is shape-checked on its
+own (unknown sections/keys are errors there too), the merged result is fully
+validated once. Name-based profiles keep `origin=None` — records store the
+name and re-resolve through the same chain later; file-based profiles store
+their path (`profile_source`) so `stand run <id>` can reload them.
 
 Strictness is deliberate ("declarative profiles, explicit commands"):
 unknown sections/keys, non-string env values and sections reserved for later
 phases (`[fixture]`, `ddev` backend) are errors, not silent no-ops.
-
-A `<profile>` argument is a built-in name (`bash`) or a path to a TOML file;
-file stems are lowercased and must match `[a-z0-9][a-z0-9_-]*` so profile
-names stay DDEV-safe for the future id/project-name contract.
 """
 
 from __future__ import annotations
@@ -20,6 +28,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from airlock.project import detect_project_root
 from airlock.stands.models import ProfileError, StandProfile
 
 __all__ = [
@@ -27,23 +36,32 @@ __all__ = [
     "load_profile_file",
     "resolve_profile",
     "built_in_profile_names",
+    "available_profile_names",
     "validate_profile_name",
 ]
 
 _BUILTIN_DIR = Path(__file__).parent / "profiles"
 
-# Backend "ddev" arrives with Phase 3 (ROADMAP-STANDS.md §11); until then it
-# is simply an unknown backend with a pointing error message.
-VALID_BACKENDS = ("local",)
+VALID_BACKENDS = ("local",)  # ddev arrives with Phase 3 (ROADMAP-STANDS.md §11)
 
 VALID_KEEP_ARTIFACTS = ("always", "on-failure", "never")
 
-# DDEV-safe and filesystem-safe; stands ids embed the profile name.
+# DDEV-safe and filesystem-safe; stand ids embed the profile name.
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 _DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 
 _TOP_LEVEL_SECTIONS = ("stand", "source", "seed", "test", "fixture", "backend")
+
+_SECTION_KEYS = {
+    "stand": ("backend", "timeout", "keep_artifacts"),
+    "source": ("path", "exclude"),
+    "seed": ("command",),
+    "test": ("command", "env", "env_passthrough"),
+    # fixture/backend: reserved for later phases, rejected at build time.
+    "fixture": ("db", "uploads", "manifest"),
+    "backend": (),
+}
 
 
 def validate_profile_name(name: str) -> str:
@@ -75,69 +93,134 @@ def built_in_profile_names() -> list[str]:
     return sorted(p.stem for p in _BUILTIN_DIR.glob("*.toml"))
 
 
+def user_profile_dir(home: Path | None = None) -> Path:
+    return (home or Path.home()) / ".config" / "airlock" / "stands"
+
+
+def project_profile_dir(project_root: Path | None = None) -> Path | None:
+    root = project_root if project_root is not None else detect_project_root()
+    return root / ".airlock" / "stands" if root is not None else None
+
+
+def available_profile_names(
+    home: Path | None = None, project_root: Path | None = None
+) -> list[str]:
+    """Built-in + user + project profile names (unique, sorted)."""
+    names = set(built_in_profile_names())
+    dirs = [user_profile_dir(home), project_profile_dir(project_root)]
+    for directory in dirs:
+        if directory is not None and directory.is_dir():
+            names.update(p.stem for p in directory.glob("*.toml"))
+    return sorted(names)
+
+
 def load_profile_file(path: Path) -> StandProfile:
-    """Load and validate a profile TOML file."""
+    """Load and validate a profile TOML file (explicit path, no merging)."""
+    data = _load_raw(path)
+    _check_shape(data, path.name)
+    name = validate_profile_name(path.stem)
+    return _build_profile(name, data, origin=path, display=path.name)
+
+
+def resolve_profile(
+    arg: str,
+    *,
+    project_root: Path | None = None,
+    home: Path | None = None,
+) -> StandProfile:
+    """Resolve a CLI `<profile>` argument: name through the merge chain, or file."""
+    looks_like_path = "/" in arg or arg.endswith(".toml") or Path(arg).is_file()
+    if looks_like_path:
+        return load_profile_file(Path(arg))
+
+    layers: list[tuple[Path, dict]] = []
+    for candidate in _layer_paths(arg, project_root, home):
+        if candidate.is_file():
+            layers.append((candidate, _load_raw(candidate)))
+    if not layers:
+        known = ", ".join(available_profile_names(home, project_root)) or "(none)"
+        raise ProfileError(f"unknown profile {arg!r}; available profiles: {known}")
+
+    # Shape-check every layer on its own so a typo in any layer is an error.
+    for path, data in layers:
+        _check_shape(data, path.name)
+    merged: dict = {}
+    for _path, data in layers:
+        _deep_merge(merged, data)
+    # Name-based profiles re-resolve through the chain later: no origin path.
+    return _build_profile(arg, merged, origin=None, display=f"profile {arg!r}")
+
+
+def _layer_paths(
+    name: str, project_root: Path | None, home: Path | None
+) -> list[Path]:
+    """Merge chain, lowest priority first: built-in < user < project."""
+    paths = [_BUILTIN_DIR / f"{name}.toml"]
+    user_dir = user_profile_dir(home)
+    paths.append(user_dir / f"{name}.toml")
+    project_dir = project_profile_dir(project_root)
+    if project_dir is not None:
+        paths.append(project_dir / f"{name}.toml")
+    return paths
+
+
+def _load_raw(path: Path) -> dict:
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ProfileError(f"profile file not found: {path}") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ProfileError(f"profile {path} is not valid TOML: {exc}") from exc
-    name = validate_profile_name(path.stem)
-    return _build_profile(name, data, path)
 
 
-def resolve_profile(arg: str) -> StandProfile:
-    """Resolve a CLI `<profile>` argument: built-in name or TOML file path."""
-    looks_like_path = "/" in arg or arg.endswith(".toml") or Path(arg).is_file()
-    if looks_like_path:
-        return load_profile_file(Path(arg))
-    built_in = _BUILTIN_DIR / f"{arg}.toml"
-    if built_in.is_file():
-        return load_profile_file(built_in)
-    known = ", ".join(built_in_profile_names()) or "(none)"
-    raise ProfileError(f"unknown profile {arg!r}; built-in profiles: {known}")
-
-
-def _reject(data: dict, allowed: tuple[str, ...], where: str, path: Path) -> None:
-    for key in data:
-        if key not in allowed:
-            raise ProfileError(f"profile {path.name}: unknown key {where}.{key}")
-
-
-def _string_list(value: object, where: str, path: Path) -> list[str]:
-    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        raise ProfileError(f"profile {path.name}: {where} must be a list of strings")
-    return value
-
-
-def _build_profile(name: str, data: dict, path: Path) -> StandProfile:
+def _check_shape(data: dict, display: str) -> None:
+    """Structural validation of one layer: sections and keys only."""
     for section in data:
         if section not in _TOP_LEVEL_SECTIONS:
             raise ProfileError(
-                f"profile {path.name}: unknown section [{section}] "
+                f"{display}: unknown section [{section}] "
                 f"(expected one of: {', '.join(_TOP_LEVEL_SECTIONS)})"
             )
+    for section, body in data.items():
+        if not isinstance(body, dict):
+            raise ProfileError(f"{display}: [{section}] must be a table")
+        allowed = _SECTION_KEYS.get(section, ())
+        for key in body:
+            if key not in allowed:
+                raise ProfileError(f"{display}: unknown key {section}.{key}")
+
+
+def _deep_merge(base: dict, overlay: dict) -> None:
+    """Merge overlay into base in place; tables merge, scalars/lists replace."""
+    for key, value in overlay.items():
+        if (
+            key in base
+            and isinstance(base[key], dict)
+            and isinstance(value, dict)
+        ):
+            _deep_merge(base[key], value)
+        else:
+            base[key] = value
+
+
+def _build_profile(
+    name: str, data: dict, *, origin: Path | None, display: str
+) -> StandProfile:
     if "fixture" in data:
         raise ProfileError(
-            f"profile {path.name}: [fixture] is not supported until the "
+            f"{display}: [fixture] is not supported until the "
             "fixtures phase (ROADMAP-STANDS.md §8)"
         )
     if "backend" in data:
-        raise ProfileError(
-            f"profile {path.name}: [backend] overrides are not supported yet"
-        )
+        raise ProfileError(f"{display}: [backend] overrides are not supported yet")
 
     stand = data.get("stand", {})
-    if not isinstance(stand, dict):
-        raise ProfileError(f"profile {path.name}: [stand] must be a table")
-    _reject(stand, ("backend", "timeout", "keep_artifacts"), "[stand]", path)
     backend = stand.get("backend")
     if backend is None:
-        raise ProfileError(f"profile {path.name}: [stand].backend is required")
+        raise ProfileError(f"{display}: [stand].backend is required")
     if backend not in VALID_BACKENDS:
         raise ProfileError(
-            f"profile {path.name}: unknown backend {backend!r} "
+            f"{display}: unknown backend {backend!r} "
             f"(available: {', '.join(VALID_BACKENDS)}; ddev is planned for a "
             "later phase, see ROADMAP-STANDS.md §11)"
         )
@@ -145,55 +228,43 @@ def _build_profile(name: str, data: dict, path: Path) -> StandProfile:
     keep_artifacts = stand.get("keep_artifacts", "on-failure")
     if keep_artifacts not in VALID_KEEP_ARTIFACTS:
         raise ProfileError(
-            f"profile {path.name}: keep_artifacts must be one of "
+            f"{display}: keep_artifacts must be one of "
             f"{', '.join(VALID_KEEP_ARTIFACTS)}"
         )
 
     source = data.get("source", {})
-    if not isinstance(source, dict):
-        raise ProfileError(f"profile {path.name}: [source] must be a table")
-    _reject(source, ("path", "exclude"), "[source]", path)
     source_path: Path | None = None
     if "path" in source:
         if not isinstance(source["path"], str):
-            raise ProfileError(f"profile {path.name}: source.path must be a string")
+            raise ProfileError(f"{display}: source.path must be a string")
         source_path = Path(source["path"]).expanduser()
         if not source_path.is_absolute():
             # Relative sources resolve against the invocation directory, not
             # the profile file — predictable for `airlock stand test <name>`.
             source_path = Path.cwd() / source_path
         source_path = source_path.resolve()
-    exclude = tuple(_string_list(source.get("exclude", []), "source.exclude", path))
+    exclude = tuple(_string_list(source.get("exclude", []), f"{display}: source.exclude"))
 
     seed = data.get("seed", {})
-    if not isinstance(seed, dict):
-        raise ProfileError(f"profile {path.name}: [seed] must be a table")
-    _reject(seed, ("command",), "[seed]", path)
     seed_command = None
     if "command" in seed:
-        seed_command = tuple(
-            _string_list(seed["command"], "seed.command", path)
-        )
+        seed_command = tuple(_string_list(seed["command"], f"{display}: seed.command"))
 
     test = data.get("test", {})
-    if not isinstance(test, dict):
-        raise ProfileError(f"profile {path.name}: [test] must be a table")
-    _reject(test, ("command", "env", "env_passthrough"), "[test]", path)
     if "command" not in test:
-        raise ProfileError(f"profile {path.name}: [test].command is required")
-    test_command = tuple(_string_list(test["command"], "test.command", path))
+        raise ProfileError(f"{display}: [test].command is required")
+    test_command = tuple(_string_list(test["command"], f"{display}: test.command"))
     if not test_command:
-        raise ProfileError(f"profile {path.name}: [test].command must not be empty")
+        raise ProfileError(f"{display}: [test].command must not be empty")
     env = test.get("env", {})
     if not isinstance(env, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in env.items()
     ):
         raise ProfileError(
-            f"profile {path.name}: test.env values must be strings "
-            "(quote them: KEY = \"1\")"
+            f"{display}: test.env values must be strings (quote them: KEY = \"1\")"
         )
     passthrough = tuple(
-        _string_list(test.get("env_passthrough", []), "test.env_passthrough", path)
+        _string_list(test.get("env_passthrough", []), f"{display}: test.env_passthrough")
     )
 
     return StandProfile(
@@ -207,5 +278,11 @@ def _build_profile(name: str, data: dict, path: Path) -> StandProfile:
         test_command=test_command,
         test_env=dict(env),
         env_passthrough=passthrough,
-        origin=path,
+        origin=origin,
     )
+
+
+def _string_list(value: object, where: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ProfileError(f"{where} must be a list of strings")
+    return value

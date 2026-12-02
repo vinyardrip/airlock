@@ -9,6 +9,7 @@ venv/
 
 # uv
 .uv/
+uv.lock
 
 # Tests
 .pytest_cache/

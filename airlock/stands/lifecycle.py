@@ -44,6 +44,7 @@ from airlock.stands.registry import (
     new_stand_id,
     read_record,
     record_dir,
+    stand_lock,
     work_root,
     write_record,
 )
@@ -121,44 +122,46 @@ def create_stand(
     """Create a stand and bring it to `ready` (creating → starting → seeding → ready).
 
     Failure at any step marks the record `failed` and removes the working
-    directory before propagating; the record always survives.
+    directory before propagating; the record always survives. The per-stand
+    lock excludes concurrent operations on the same id.
     """
     sid = _validate_stand_id(stand_id) if stand_id else new_stand_id(profile.name)
-    if read_record(sid, home) is not None:
-        raise ProfileError(f"stand id {sid!r} is already in use")
-    workdir = work_root() / sid
-    if workdir.exists():
-        raise BackendError(f"stand working directory already exists: {workdir}")
+    with stand_lock(sid, home):
+        if read_record(sid, home) is not None:
+            raise ProfileError(f"stand id {sid!r} is already in use")
+        workdir = work_root() / sid
+        if workdir.exists():
+            raise BackendError(f"stand working directory already exists: {workdir}")
 
-    now = _utc_now()
-    instance = StandInstance(
-        id=sid,
-        profile=profile.name,
-        backend=profile.backend,
-        state=StandState.CREATING,
-        created_at=now,
-        updated_at=now,
-        workdir=str(workdir),
-        profile_source=str(profile.origin) if profile.origin else None,
-    )
-    # The record hits disk before the backend does anything (§5 lifecycle).
-    write_record(instance, home)
+        now = _utc_now()
+        instance = StandInstance(
+            id=sid,
+            profile=profile.name,
+            backend=profile.backend,
+            state=StandState.CREATING,
+            created_at=now,
+            updated_at=now,
+            workdir=str(workdir),
+            profile_source=str(profile.origin) if profile.origin else None,
+        )
+        # The record hits disk before the backend does anything (§5 lifecycle).
+        write_record(instance, home)
 
-    backend = get_backend(profile.backend, profile, workdir)
-    try:
-        _transition(instance, StandState.STARTING, home)
-        backend.prepare()
-        backend.start()
-        instance.url = backend.url()
-        if profile.seed_command:
-            _transition(instance, StandState.SEEDING, home)
-            _run_seed(profile, instance, workdir)
-        _transition(instance, StandState.READY, home)
-        return instance
-    except BaseException as exc:
-        _fail(instance, str(exc) or exc.__class__.__name__, home)
-        _cleanup_workdir(instance, backend, home)
-        raise
+        backend = get_backend(profile.backend, profile, workdir)
+        try:
+            _transition(instance, StandState.STARTING, home)
+            backend.prepare()
+            backend.start()
+            instance.url = backend.url()
+            if profile.seed_command:
+                _transition(instance, StandState.SEEDING, home)
+                _run_seed(profile, instance, workdir)
+            _transition(instance, StandState.READY, home)
+            return instance
+        except BaseException as exc:
+            _fail(instance, str(exc) or exc.__class__.__name__, home)
+            _cleanup_workdir(instance, backend, home)
+            raise
 
 
 def _run_seed(profile: StandProfile, instance: StandInstance, workdir: Path) -> None:
@@ -181,6 +184,13 @@ def run_on_stand(
     instance: StandInstance, profile: StandProfile, *, home: Path | None = None
 ) -> RunResult:
     """Run the test command once on a `ready` stand; the stand stays usable."""
+    with stand_lock(instance.id, home):
+        return _run_locked(instance, profile, home)
+
+
+def _run_locked(
+    instance: StandInstance, profile: StandProfile, home: Path | None
+) -> RunResult:
     if instance.state is not StandState.READY:
         raise ProfileError(
             f"stand {instance.id} is not ready (state: {instance.state.value})"
@@ -272,6 +282,15 @@ def destroy_stand(
     stands are repaired (pending cleanup is finished). Raises BackendError
     and marks the record `orphan` when cleanup itself fails.
     """
+    if read_record(stand_id, home) is None:
+        raise ProfileError(f"no stand matches '{stand_id}'")
+    with stand_lock(stand_id, home):
+        return _destroy_locked(stand_id, force=force, home=home)
+
+
+def _destroy_locked(
+    stand_id: str, *, force: bool, home: Path | None
+) -> StandInstance:
     instance = read_record(stand_id, home)
     if instance is None:
         raise ProfileError(f"no stand matches '{stand_id}'")
@@ -309,13 +328,15 @@ def destroy_stand(
 
 
 def test_profile(
-    profile: StandProfile, *, home: Path | None = None
+    profile: StandProfile, *, home: Path | None = None, keep: bool = False
 ) -> tuple[int, StandInstance, bool]:
     """Ephemeral path: create → run → destroy.
 
-    Returns (exit_code, instance, cleanup_failed). SIGINT/SIGTERM drive the
-    same cleanup path; the interrupt exit code is 130. A cleanup failure is
-    flagged separately and never changes the returned exit code (§4).
+    Returns (exit_code, instance, cleanup_failed). With `keep` the stand
+    stays `ready` for interactive debugging (down/run afterwards). SIGINT/
+    SIGTERM drive the same cleanup path; the interrupt exit code is 130. A
+    cleanup failure is flagged separately and never changes the returned
+    exit code (§4).
     """
     _install_sigterm()
     try:
@@ -333,10 +354,11 @@ def test_profile(
             code = 130
     finally:
         _restore_sigterm()
-        try:
-            destroy_stand(instance.id, home=home)
-        except BackendError:
-            cleanup_failed = True
+        if not keep:
+            try:
+                destroy_stand(instance.id, home=home)
+            except BackendError:
+                cleanup_failed = True
     return code, instance, cleanup_failed
 
 

@@ -17,10 +17,13 @@ tests never touch real user state. Records are written atomically
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import shutil
 import uuid
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -45,6 +48,9 @@ __all__ = [
     "list_records",
     "format_stand_table",
     "format_age",
+    "stand_lock",
+    "lock_is_free",
+    "unrecorded_workdirs",
 ]
 
 DEFAULT_WORK_ROOT = "/tmp/opencode/airlock/stands"
@@ -143,6 +149,76 @@ def delete_record(stand_id: str, home: Path | None = None) -> None:
     directory = record_dir(stand_id, home)
     if directory.exists():
         shutil.rmtree(directory)
+
+
+# --- locking ----------------------------------------------------------------------
+
+# Reentrancy within one process (flock on a second fd would deadlock): one
+# open fd per stand plus a refcount. The OS releases the flock when the
+# process dies (kill -9 included), which is what doctor/prune rely on.
+_LOCKS: dict[str, tuple[int, int]] = {}
+
+
+@contextlib.contextmanager
+def stand_lock(stand_id: str, home: Path | None = None) -> Iterator[None]:
+    """Exclusive per-stand lock; blocks concurrent lifecycle operations.
+
+    Non-blocking: a second process (or a concurrent airlock run) gets a
+    ProfileError naming the busy stand instead of hanging.
+    """
+    path = record_dir(stand_id, home) / "lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entry = _LOCKS.get(stand_id)
+    if entry is None:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            os.close(fd)
+            raise ProfileError(
+                f"stand {stand_id} is busy: locked by another process"
+            ) from exc
+        _LOCKS[stand_id] = (fd, 1)
+    else:
+        _LOCKS[stand_id] = (entry[0], entry[1] + 1)
+    try:
+        yield
+    finally:
+        fd, count = _LOCKS[stand_id]
+        if count <= 1:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+            del _LOCKS[stand_id]
+        else:
+            _LOCKS[stand_id] = (fd, count - 1)
+
+
+def lock_is_free(stand_id: str, home: Path | None = None) -> bool:
+    """True when no live process holds the stand's lock."""
+    path = record_dir(stand_id, home) / "lock"
+    if not path.exists():
+        return True
+    try:
+        fd = os.open(path, os.O_RDWR)
+    except OSError:
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return True
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def unrecorded_workdirs(home: Path | None = None) -> list[Path]:
+    """Working directories with no matching record (leftovers after a crash)."""
+    root = work_root()
+    if not root.is_dir():
+        return []
+    known = {r.id for r in list_records(home)}
+    return sorted(d for d in root.iterdir() if d.is_dir() and d.name not in known)
 
 
 def list_records(home: Path | None = None) -> list[StandInstance]:

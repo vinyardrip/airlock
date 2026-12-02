@@ -220,7 +220,7 @@
 - Records written atomically (tmp + `os.replace`) and *before* the backend starts.
 
 - [x] Phase 1: skeleton + local backend (`airlock/stands/`: models, profiles, registry, runner, lifecycle, backends/local; CLI group with full Phase 0 contract in `--help`; planned commands point at their phase). Acceptance: `airlock stand test bash` creates and destroys a stand; failing commands return non-zero; no directory or process left behind. 118 new tests.
-- [ ] Phase 2: user/project TOML profiles, lock files, `status/logs`, `doctor --orphans`, `prune`, `--keep`.
+- [x] Phase 2: user/project TOML profiles (merge chain built-in < user < project, per-layer shape check, deep merge), per-stand lock files (flock, refcounted reentry, OS-released on crash), `status`/`logs -f`, `doctor --orphans`, `prune` (+`--dry-run`), `test --keep`, artifacts policy surfaced in `logs`. Acceptance: `kill -9` mid-run → `doctor` reports the crashed stand (exit 3), `prune` repairs it and leaves healthy stands untouched; profile typos in any layer are rejected; lock blocks concurrent use. 19 new tests.
 - [ ] Phase 3: DDEV backend via `dpx`.
 - [ ] Phase 4: fixtures; plugin profiles (`cfs_next`, `block-composer`, `furniture-constructor`).
 - [ ] Phase 5: Playwright e2e + artifacts; Phase 6: `--ci`/`--json`, parallel stands; Phase 7: node/python built-ins, more stacks.

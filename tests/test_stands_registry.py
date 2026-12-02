@@ -1,26 +1,32 @@
-"""Tests for airlock.stands.registry: record persistence, roots, listing.
+"""Tests for airlock.stands.registry: record persistence, roots, listing,
+per-stand locks and work-root scans.
 
 The fake-home fixture keeps everything under tmp_path; the real
 ~/.local/share/airlock/stands and /tmp/opencode/airlock/stands are never
 touched.
 """
 
+import fcntl
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from airlock.stands.models import StandError, StandInstance, StandState
+from airlock.stands.models import ProfileError, StandError, StandInstance, StandState
 from airlock.stands.registry import (
     DEFAULT_WORK_ROOT,
     artifacts_dir,
     format_age,
     format_stand_table,
     list_records,
+    lock_is_free,
     meta_root,
     new_stand_id,
     read_record,
     record_path,
+    stand_lock,
+    unrecorded_workdirs,
     work_root,
     write_record,
 )
@@ -185,3 +191,62 @@ def test_format_stand_table(fake_home):
         assert header in table
     assert "bash-1" in table
     assert "(removed)" in table  # workdir /nowhere/bash-1 does not exist
+
+
+# --- locks --------------------------------------------------------------------------
+
+def _foreign_lock(stand_id: str) -> int:
+    """Simulate another process holding the lock: flock a fresh fd directly.
+
+    flock conflicts are per open file description, so a second fd in this
+    process conflicts with the one `stand_lock` opens — same kernel behavior
+    as a real second process.
+    """
+    path = meta_root() / stand_id / "lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+def test_stand_lock_is_reentrant(fake_home):
+    with stand_lock("abc"):
+        # Nested acquisition must not deadlock or fail.
+        with stand_lock("abc"):
+            assert not lock_is_free("abc")
+        assert not lock_is_free("abc")
+    assert lock_is_free("abc")
+
+
+def test_stand_lock_conflicts_with_other_holder(fake_home):
+    fd = _foreign_lock("abc")
+    try:
+        assert not lock_is_free("abc")
+        with pytest.raises(ProfileError, match="locked by another process"):
+            with stand_lock("abc"):
+                pass
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+    assert lock_is_free("abc")
+
+
+def test_lock_is_free_without_lock_file(fake_home):
+    assert lock_is_free("never-created")
+
+
+# --- work-root scan -------------------------------------------------------------------
+
+def test_unrecorded_workdirs_lists_only_unknown_dirs(fake_home):
+    write_record(_instance("bash-known", "2026-12-01T12:00:00+00:00"))
+    known_dir = work_root() / "bash-known"
+    known_dir.mkdir()
+    stray = work_root() / "bash-stray"
+    stray.mkdir()
+    (work_root() / "file.txt").write_text("not a dir", encoding="utf-8")
+
+    assert unrecorded_workdirs() == [stray]
+
+    known_dir.rmdir()
+    stray.rmdir()
+    (work_root() / "file.txt").unlink()

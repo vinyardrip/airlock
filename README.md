@@ -220,36 +220,46 @@ newest-first order and adds a `Created` column (`2026-11-19 04:21`).
 | `airlock migrate versions` | Convert a simple `.tool-versions` into `mise.toml` (strict scope; try `--dry-run` first). |
 | `airlock stand test <profile>` | Ephemeral runtime for integration/e2e tests: create → run → destroy; returns the test command's exit code. |
 | `airlock stand up/run/down` | The same lifecycle by hand: create a stand, run tests on it repeatedly, destroy it. |
-| `airlock stand list` / `stand doctor` | Registry of stands (profile, id, state, age) / backend tools + registry consistency check. |
+| `airlock stand status/logs <id>` | One stand's full state (lock, artifacts, last error) / its run log (`-f` follows a live run). |
+| `airlock stand doctor [--orphans]` | Backend tools + registry consistency; `--orphans` also scans the work root. |
+| `airlock stand prune [--dry-run]` | Repair crashed stands, delete corrupt records and leftover/unrecorded work directories. |
 
 ## Runtime stands (experimental)
 
 A sandbox isolates **code**; a *stand* isolates **runtime** — a disposable
 environment for integration/e2e tests, so tests never touch a working
 WordPress/database/uploads. A stand is created for one run and destroyed
-afterwards (`--keep`-style debugging arrives with a later phase). Design and
-phased roadmap: [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
+afterwards. Design and phased roadmap: [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
 
 ```text
 airlock stand test bash        # smoke check: create → echo ok → destroy
 airlock stand test ./my.toml   # your profile: backend, source, seed, test command
+airlock stand test my.toml --keep   # keep the stand after the run for debugging
 airlock stand up ./my.toml     # keep the stand for interactive debugging
 airlock stand run <id>         # re-run tests on it
+airlock stand status <id>      # state, lock, artifacts, last error
+airlock stand logs <id> [-f]   # print (or follow) the run log
 airlock stand down <id>        # destroy
-airlock stand doctor           # tools + registry consistency
+airlock stand doctor --orphans # tools + registry consistency + work-root scan
+airlock stand prune            # repair crashed stands, clean stale leftovers
 ```
 
-Phase 1 ships the skeleton with the local backend: profiles are TOML
-(built-in `bash` or any file), sources are copied (never symlinked) into a
-working directory under `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}`,
-the test command runs with an allowlisted environment (`PATH`, `TERM`,
-locale, stand-local `HOME`, `AIRLOCK_STAND_*` variables) and a per-run
-timeout. Failing runs keep their log under
-`~/.local/share/airlock/stands/<id>/artifacts/`; records outlive the working
-directory so `stand list`/`stand doctor` can explain what happened. Exit
-codes: 0 ok, test command's own code on failure, 2 usage/config, 3
-environment/backend. The DDEV/WordPress backend, fixtures, orphan pruning
-and CI mode are later phases.
+Profiles are TOML with a merge chain: built-in (`bash`) < user
+(`~/.config/airlock/stands/<name>.toml`) < project
+(`<project>/.airlock/stands/<name>.toml`) — tables merge recursively,
+scalars replace, and a typo in any layer is an error. Sources are copied
+(never symlinked) into a working directory under
+`${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}`, the test command runs
+with an allowlisted environment (`PATH`, `TERM`, locale, stand-local `HOME`,
+`AIRLOCK_STAND_*` variables) and a per-run timeout. A per-stand lock file
+excludes concurrent operations; a run killed mid-flight (e.g. `kill -9`)
+leaves the stand detectable by `stand doctor` and repairable by
+`stand prune`. Failing runs keep their log under
+`~/.local/share/airlock/stands/<id>/artifacts/` (the `keep_artifacts`
+policy controls this); records outlive the working directory so
+`stand list`/`stand doctor` can explain what happened. Exit codes: 0 ok,
+test command's own code on failure, 2 usage/config, 3 environment/backend.
+The DDEV/WordPress backend, fixtures and CI mode are later phases.
 
 ## Bootstrap: airlock sandboxes itself
 
@@ -461,23 +471,33 @@ WordPress/базу/uploads. Стенд создаётся под прогон и
 ```text
 airlock stand test bash        # дым: создать → echo ok → уничтожить
 airlock stand test ./my.toml   # свой профиль: бэкенд, source, seed, тест-команда
+airlock stand test my.toml --keep   # оставить стенд после прогона для отладки
 airlock stand up ./my.toml     # оставить стенд для интерактивной отладки
 airlock stand run <id>         # прогнать тесты ещё раз
+airlock stand status <id>      # состояние, блокировка, артефакты, последняя ошибка
+airlock stand logs <id> [-f]   # показать (или следить за) лог прогона
 airlock stand down <id>        # уничтожить
-airlock stand doctor           # инструменты + целостность реестра
+airlock stand doctor --orphans # инструменты + целостность реестра + скан work-root
+airlock stand prune            # починить упавшие стенды, убрать мусор
 ```
 
-Фаза 1 — скелет с local-бэкендом: профили в TOML (встроенный `bash` или любой
-файл), исходники копируются (никогда не симлинкуются) в рабочий каталог под
+Профили в TOML с цепочкой слияния: встроенный (`bash`) < пользовательский
+(`~/.config/airlock/stands/<name>.toml`) < проектный
+(`<project>/.airlock/stands/<name>.toml`) — таблицы сливаются рекурсивно,
+скаляры заменяются, опечатка в любом слое — ошибка. Исходники копируются
+(никогда не симлинкуются) в рабочий каталог под
 `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}`, тестовая команда
 выполняется с allowlist-окружением (`PATH`, `TERM`, локаль, стенд-локальный
-`HOME`, переменные `AIRLOCK_STAND_*`) и таймаутом на прогон. Упавшие прогоны
-сохраняют лог в `~/.local/share/airlock/stands/<id>/artifacts/`; записи
-реестра переживают рабочий каталог, чтобы `stand list`/`stand doctor` могли
-объяснить, что произошло. Коды выхода: 0 — успех, код тест-команды — при
-падении, 2 — ошибка использования/конфигурации, 3 — окружение/бэкенд.
-DDEV/WordPress-бэкенд, фикстуры, prune осиротевших и CI-режим — следующие
-фазы.
+`HOME`, переменные `AIRLOCK_STAND_*`) и таймаутом на прогон. Lock-файл на
+стенд исключает конкурентную работу; прогон, убитый на середине (например,
+`kill -9`), оставляет стенд, который находит `stand doctor` и чинит
+`stand prune`. Упавшие прогоны сохраняют лог в
+`~/.local/share/airlock/stands/<id>/artifacts/` (управляется политикой
+`keep_artifacts`); записи реестра переживают рабочий каталог, чтобы
+`stand list`/`stand doctor` могли объяснить, что произошло. Коды выхода:
+0 — успех, код тест-команды — при падении, 2 — ошибка
+использования/конфигурации, 3 — окружение/бэкенд. DDEV/WordPress-бэкенд,
+фикстуры и CI-режим — следующие фазы.
 
 ## Установка, обновление и удаление
 
