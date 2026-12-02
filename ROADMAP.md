@@ -5,7 +5,8 @@ the reasoning behind it live in [ARCHITECTURE.md](ARCHITECTURE.md) and
 `.ck/PLAN.md`.
 
 The sandbox backlog below is separate from the proposed runtime stands; see
-[ROADMAP-STANDS.md](ROADMAP-STANDS.md) for the multi-stack test stand plan.
+[ROADMAP-STANDS.md](ROADMAP-STANDS.md) for the multi-stack test stand plan
+(Russian: [ROADMAP-STANDS.ru.md](ROADMAP-STANDS.ru.md)).
 
 ## Backlog
 

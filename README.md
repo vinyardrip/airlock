@@ -470,7 +470,8 @@ repo itself, smart sandbox selection, and this documentation set —
 and `.ck/PLAN.md` (decision history). Future work — `mise.toml` ranges,
 other tool managers, a single-binary build — is tracked in
 [ROADMAP.md](ROADMAP.md). The proposed runtime stands for multi-stack
-integration/e2e tests are in [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
+integration/e2e tests are in [ROADMAP-STANDS.md](ROADMAP-STANDS.md)
+(Russian: [ROADMAP-STANDS.ru.md](ROADMAP-STANDS.ru.md)).
 
 ## License
 

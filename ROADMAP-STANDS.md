@@ -1,5 +1,7 @@
 # Airlock Stands Roadmap
 
+**English** | [Русский](ROADMAP-STANDS.ru.md)
+
 Status: draft, not scheduled. This document describes a possible second
 primitive for `airlock` — disposable runtime stands for tests — and an
 approximate implementation plan. It is intentionally separate from
