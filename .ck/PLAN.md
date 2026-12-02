@@ -204,4 +204,27 @@
 
 **Done when:** `airlock.md` and README are written, EN+RU, and a new reader can understand the architecture and limitations without re-reading this plan.
 
+## Phase 6: airlock stand — disposable runtime stands
+
+**Objective:** Isolate *runtime* (WordPress, databases, uploads, ports) the way the sandbox isolates *code*: short-lived, reproducible test environments created per run and destroyed afterwards. Full design and phase plan: [ROADMAP-STANDS.md](ROADMAP-STANDS.md) (EN/RU). Decisions and deviations are recorded here as work proceeds.
+
+**Fixed decisions (Phase 0 contract, implemented 2026-12-02):**
+- Stand working root: `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}/<id>/` — outside any project tree, removed on destroy.
+- Metadata root: `~/.local/share/airlock/stands/<id>/` (`stand.json` + `artifacts/`) — outlives the working directory so `list`/`doctor` can explain what happened.
+- Stand id: `<profile>-<YYYYMMDD_HHMMSS>-<hex4>` — same timestamp shape as sandbox ids plus a random suffix; profile names validated `[a-z0-9][a-z0-9_-]*` (DDEV-safe for Phase 3).
+- Exit codes: 0 ok, 1 test failure (test command's own code passed through), 2 usage/config, 3 environment/backend; cleanup failure reported separately, never masks the test result.
+- States: `creating → starting → seeding → ready → running → collecting → stopping → destroyed`; `failed` = stand-level failure only (backend/env/interrupt) — a failing test command still ends `destroyed` with its exit code; stuck cleanup → `orphan`. `down` repairs `failed`/`orphan` stands.
+- Profile schema: strict TOML — unknown sections/keys are errors; `[fixture]` and the `ddev` backend rejected until their phases; env values must be strings; secrets only via `env_passthrough` (never written to `stand.json`).
+- Env allowlist for test commands: `PATH`, `TERM`, locale, `TZ`, stand-local `HOME` (`<workdir>/home`), `AIRLOCK_STAND_ID/_PROFILE/_BACKEND/_DIR/_URL/_ARTIFACTS`.
+- Process safety: test/seed commands run in their own process group (`start_new_session`); timeout (GNU convention exit 124) and interrupts SIGKILL the whole group; SIGTERM during `stand test` raises into the same cleanup path (exit 130).
+- Records written atomically (tmp + `os.replace`) and *before* the backend starts.
+
+- [x] Phase 1: skeleton + local backend (`airlock/stands/`: models, profiles, registry, runner, lifecycle, backends/local; CLI group with full Phase 0 contract in `--help`; planned commands point at their phase). Acceptance: `airlock stand test bash` creates and destroys a stand; failing commands return non-zero; no directory or process left behind. 118 new tests.
+- [ ] Phase 2: user/project TOML profiles, lock files, `status/logs`, `doctor --orphans`, `prune`, `--keep`.
+- [ ] Phase 3: DDEV backend via `dpx`.
+- [ ] Phase 4: fixtures; plugin profiles (`cfs_next`, `block-composer`, `furniture-constructor`).
+- [ ] Phase 5: Playwright e2e + artifacts; Phase 6: `--ci`/`--json`, parallel stands; Phase 7: node/python built-ins, more stacks.
+
+**Deviation from the roadmap doc:** the record also stores `profile_source` (the TOML file a profile came from) so `stand run <id>` can re-resolve file-based profiles; the doc lists only the profile name.
+
 ## Completed

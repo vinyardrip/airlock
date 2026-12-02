@@ -1,0 +1,187 @@
+"""Tests for airlock.stands.registry: record persistence, roots, listing.
+
+The fake-home fixture keeps everything under tmp_path; the real
+~/.local/share/airlock/stands and /tmp/opencode/airlock/stands are never
+touched.
+"""
+
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from airlock.stands.models import StandError, StandInstance, StandState
+from airlock.stands.registry import (
+    DEFAULT_WORK_ROOT,
+    artifacts_dir,
+    format_age,
+    format_stand_table,
+    list_records,
+    meta_root,
+    new_stand_id,
+    read_record,
+    record_path,
+    work_root,
+    write_record,
+)
+
+
+@pytest.fixture
+def fake_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def _instance(stand_id: str, created_at: str, state: StandState = StandState.READY) -> StandInstance:
+    return StandInstance(
+        id=stand_id,
+        profile="bash",
+        backend="local",
+        state=state,
+        created_at=created_at,
+        updated_at=created_at,
+        workdir=f"/nowhere/{stand_id}",
+    )
+
+
+# --- paths --------------------------------------------------------------------------
+
+def test_meta_root_under_fake_home(fake_home):
+    root = meta_root()
+    assert root == fake_home / ".local" / "share" / "airlock" / "stands"
+    assert root.is_dir()
+
+
+def test_work_root_default_and_env_override(monkeypatch):
+    monkeypatch.delenv("AIRLOCK_STAND_ROOT", raising=False)
+    assert work_root() == Path(DEFAULT_WORK_ROOT)
+    monkeypatch.setenv("AIRLOCK_STAND_ROOT", "/tmp/alt-stands")
+    assert work_root() == Path("/tmp/alt-stands")
+
+
+def test_artifacts_dir_created(fake_home):
+    path = artifacts_dir("abc")
+    assert path == fake_home / ".local" / "share" / "airlock" / "stands" / "abc" / "artifacts"
+    assert path.is_dir()
+
+
+# --- ids ----------------------------------------------------------------------------
+
+def test_new_stand_id_shape_and_uniqueness(fake_home):
+    first = new_stand_id("bash")
+    assert first.startswith("bash-")
+    assert new_stand_id("bash") != first
+
+
+def test_new_stand_id_rejects_unsafe_profile_name(fake_home):
+    from airlock.stands.models import ProfileError
+
+    with pytest.raises(ProfileError):
+        new_stand_id("Bad Profile")
+
+
+# --- records ------------------------------------------------------------------------
+
+def test_record_roundtrip(fake_home):
+    instance = _instance("bash-20261201_120000-ab12", "2026-12-01T12:00:00+00:00")
+    instance.exit_code = 3
+    instance.runs = 2
+    instance.last_error = "boom"
+    instance.profile_source = "/tmp/prof.toml"
+    write_record(instance)
+
+    loaded = read_record("bash-20261201_120000-ab12")
+    assert loaded == instance
+    assert record_path("bash-20261201_120000-ab12").is_file()
+
+
+def test_record_atomic_write_leaves_no_tmp(fake_home):
+    write_record(_instance("bash-x", "2026-12-01T12:00:00+00:00"))
+    assert not (record_path("bash-x").parent / "stand.json.tmp").exists()
+
+
+def test_read_missing_record(fake_home):
+    assert read_record("absent") is None
+
+
+def test_corrupt_record_becomes_corrupt_marker(fake_home):
+    path = record_path("broken")
+    path.parent.mkdir(parents=True)
+    path.write_text("{not json", encoding="utf-8")
+    record = read_record("broken")
+    assert record.state is StandState.CORRUPT
+    assert record.last_error and "corrupt" in record.last_error
+
+
+def test_record_with_unknown_state_is_corrupt_marker(fake_home):
+    path = record_path("weird")
+    path.parent.mkdir(parents=True)
+    path.write_text('{"id": "weird", "profile": "p", "backend": "local", '
+                    '"state": "quantum", "created_at": "t", "updated_at": "t", '
+                    '"workdir": "/x"}', encoding="utf-8")
+    record = read_record("weird")
+    assert record.state is StandState.CORRUPT
+
+
+def test_from_dict_missing_field_raises():
+    with pytest.raises(StandError):
+        StandInstance.from_dict({"id": "x"})
+
+
+# --- listing ------------------------------------------------------------------------
+
+def test_list_records_newest_first(fake_home):
+    write_record(_instance("a-old", "2026-12-01T10:00:00+00:00"))
+    write_record(_instance("b-new", "2026-12-01T11:00:00+00:00"))
+    ids = [r.id for r in list_records()]
+    assert ids == ["b-new", "a-old"]
+
+
+def test_list_records_skips_directories_without_record(fake_home):
+    (meta_root() / "not-a-stand").mkdir()
+    assert list_records() == []
+
+
+def test_list_records_includes_corrupt(fake_home):
+    path = record_path("broken")
+    path.parent.mkdir(parents=True)
+    path.write_text("nope", encoding="utf-8")
+    records = list_records()
+    assert [r.state for r in records] == [StandState.CORRUPT]
+
+
+# --- formatting ---------------------------------------------------------------------
+
+_NOW = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def _created(**delta) -> str:
+    return (_NOW - timedelta(**delta)).isoformat(timespec="seconds")
+
+
+@pytest.mark.parametrize(
+    ("delta", "expected"),
+    [
+        (dict(seconds=37), "37s"),
+        (dict(minutes=12), "12m"),
+        (dict(hours=3, minutes=12), "3h12m"),
+        (dict(hours=49), "2d"),
+    ],
+)
+def test_format_age(delta, expected):
+    assert format_age(_created(**delta), now=_NOW) == expected
+
+
+def test_format_age_bad_timestamp():
+    assert format_age("not-a-date") == "unknown"
+
+
+def test_format_stand_table(fake_home):
+    write_record(_instance("bash-1", _created(minutes=1)))
+    table = format_stand_table(list_records(), now=_NOW)
+    for header in ("Profile", "ID", "State", "URL", "Age", "Directory"):
+        assert header in table
+    assert "bash-1" in table
+    assert "(removed)" in table  # workdir /nowhere/bash-1 does not exist

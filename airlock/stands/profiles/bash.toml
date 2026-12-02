@@ -1,0 +1,9 @@
+# Built-in smoke profile: verifies the stand machinery itself
+# (`airlock stand test bash` creates and destroys a stand, ROADMAP-STANDS.md §11).
+[stand]
+backend = "local"
+timeout = "2m"
+keep_artifacts = "on-failure"
+
+[test]
+command = ["bash", "-c", "echo ok"]

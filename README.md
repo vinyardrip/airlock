@@ -218,6 +218,38 @@ newest-first order and adds a `Created` column (`2026-11-19 04:21`).
 | `airlock check` | Compare pinned tool versions with `mise latest`; flags outdated pins and tools used by the project but not pinned. |
 | `airlock update <tool>` | Inside a sandbox only: bump a pinned tool to `mise latest`, run `mise install`, run the project's tests. |
 | `airlock migrate versions` | Convert a simple `.tool-versions` into `mise.toml` (strict scope; try `--dry-run` first). |
+| `airlock stand test <profile>` | Ephemeral runtime for integration/e2e tests: create → run → destroy; returns the test command's exit code. |
+| `airlock stand up/run/down` | The same lifecycle by hand: create a stand, run tests on it repeatedly, destroy it. |
+| `airlock stand list` / `stand doctor` | Registry of stands (profile, id, state, age) / backend tools + registry consistency check. |
+
+## Runtime stands (experimental)
+
+A sandbox isolates **code**; a *stand* isolates **runtime** — a disposable
+environment for integration/e2e tests, so tests never touch a working
+WordPress/database/uploads. A stand is created for one run and destroyed
+afterwards (`--keep`-style debugging arrives with a later phase). Design and
+phased roadmap: [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
+
+```text
+airlock stand test bash        # smoke check: create → echo ok → destroy
+airlock stand test ./my.toml   # your profile: backend, source, seed, test command
+airlock stand up ./my.toml     # keep the stand for interactive debugging
+airlock stand run <id>         # re-run tests on it
+airlock stand down <id>        # destroy
+airlock stand doctor           # tools + registry consistency
+```
+
+Phase 1 ships the skeleton with the local backend: profiles are TOML
+(built-in `bash` or any file), sources are copied (never symlinked) into a
+working directory under `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}`,
+the test command runs with an allowlisted environment (`PATH`, `TERM`,
+locale, stand-local `HOME`, `AIRLOCK_STAND_*` variables) and a per-run
+timeout. Failing runs keep their log under
+`~/.local/share/airlock/stands/<id>/artifacts/`; records outlive the working
+directory so `stand list`/`stand doctor` can explain what happened. Exit
+codes: 0 ok, test command's own code on failure, 2 usage/config, 3
+environment/backend. The DDEV/WordPress backend, fixtures, orphan pruning
+and CI mode are later phases.
 
 ## Bootstrap: airlock sandboxes itself
 
@@ -418,6 +450,34 @@ airlock merge                  # просмотр diff, подтверждени
 закреплённый Python (и остальные инструменты) готовы к работе. Файлы из
 `.gitignore` (например, `.venv`) не клонируются — тесты запускаются через те
 же mise-шимы, что и в основном репозитории.
+
+## Стенды для тестов (экспериментально)
+
+Песочница изолирует **код**; *стенд* изолирует **runtime** — одноразовое
+окружение для integration/e2e-тестов, чтобы тесты не трогали рабочий
+WordPress/базу/uploads. Стенд создаётся под прогон и уничтожается после.
+Дизайн и поэтапный план: [ROADMAP-STANDS.ru.md](ROADMAP-STANDS.ru.md).
+
+```text
+airlock stand test bash        # дым: создать → echo ok → уничтожить
+airlock stand test ./my.toml   # свой профиль: бэкенд, source, seed, тест-команда
+airlock stand up ./my.toml     # оставить стенд для интерактивной отладки
+airlock stand run <id>         # прогнать тесты ещё раз
+airlock stand down <id>        # уничтожить
+airlock stand doctor           # инструменты + целостность реестра
+```
+
+Фаза 1 — скелет с local-бэкендом: профили в TOML (встроенный `bash` или любой
+файл), исходники копируются (никогда не симлинкуются) в рабочий каталог под
+`${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}`, тестовая команда
+выполняется с allowlist-окружением (`PATH`, `TERM`, локаль, стенд-локальный
+`HOME`, переменные `AIRLOCK_STAND_*`) и таймаутом на прогон. Упавшие прогоны
+сохраняют лог в `~/.local/share/airlock/stands/<id>/artifacts/`; записи
+реестра переживают рабочий каталог, чтобы `stand list`/`stand doctor` могли
+объяснить, что произошло. Коды выхода: 0 — успех, код тест-команды — при
+падении, 2 — ошибка использования/конфигурации, 3 — окружение/бэкенд.
+DDEV/WordPress-бэкенд, фикстуры, prune осиротевших и CI-режим — следующие
+фазы.
 
 ## Установка, обновление и удаление
 

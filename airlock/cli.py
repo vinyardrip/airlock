@@ -17,6 +17,7 @@ from airlock.registry import (
 )
 from airlock.sandbox import SandboxError, create_sandbox, parse_sandbox_name
 from airlock.shell import base_info, sandbox_zdotdir
+from airlock.stands.cli import add_stand_parser, cmd_stand
 from airlock.versioning import (
     VersioningError,
     check_versions,
@@ -240,6 +241,12 @@ def main() -> int:
         "--force", action="store_true", help="Skip the confirmation prompt (non-interactive)"
     )
 
+    stand = subparsers.add_parser(
+        "stand",
+        help="Disposable runtime stands for tests (see ROADMAP-STANDS.md)",
+    )
+    add_stand_parser(stand)
+
     args = parser.parse_args()
 
     if args.command == "enter":
@@ -256,6 +263,8 @@ def main() -> int:
         return cmd_update(args.tool)
     if args.command == "migrate":
         return cmd_migrate(dry_run=args.dry_run, force=args.force)
+    if args.command == "stand":
+        return cmd_stand(args)
 
     parser.print_help()
     return 0
