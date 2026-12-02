@@ -189,6 +189,31 @@ Profiles are TOML, loaded with stdlib `tomllib` (Python 3.11+). Precedence:
 CLI flags > project profile > user profile > built-in defaults
 ```
 
+### Stack flags (naming agreement)
+
+No standard convention exists for "flags that select a test stack", so
+airlock reuses two known vocabularies instead of inventing names: ddev's
+`--project-type` names for frameworks and tox-style
+`<runtime>-<framework>` ids for the profiles they resolve to. A stack is
+one runtime flag plus at most one framework flag; the pair resolves to a
+profile name and the normal profile merge chain applies from there
+(project/user layers still override built-ins). The table lives in
+`airlock/stands/stacks.py` and is printed in `airlock stand --help`;
+combos whose profile is not shipped yet stay visible and are refused with
+a pointing error (§11):
+
+```text
+-bash           -> bash          (local backend)
+-py             -> python        (planned, phase 7)
+-node           -> node          (planned, phase 7)
+-php            -> php           (planned, phase 7)
+-php -wordpress -> wordpress
+-php -laravel   -> php-laravel   (planned, phase 7)
+-php -joomla    -> php-joomla    (planned, phase 7)
+-php -drupal    -> php-drupal    (planned, phase 7)
+-php -typo3     -> php-typo3     (planned, phase 7)
+```
+
 ### WordPress
 
 ```toml

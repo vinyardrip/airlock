@@ -5,7 +5,8 @@ is visible in `--help`, and commands reserved for later phases print a
 pointing error instead of failing silently. Implemented today (Phases 1–4):
 list, up, run, test (+ `--keep`), down, status, logs (+ `-f`), doctor
 (+ `--orphans`), prune (+ `--dry-run`), fixture build — local and ddev
-backends.
+backends — plus the stack-flag shorthand (`-php -wordpress` etc., see
+`airlock/stands/stacks.py`) for profile-consuming commands.
 
 Exit codes (§4): 0 success, 1 test failure, 2 usage/config error,
 3 environment/backend error. A failing test command's exit code is passed
@@ -31,6 +32,7 @@ from airlock.stands.models import (
     is_terminal,
 )
 from airlock.stands.profiles import resolve_profile
+from airlock.stands.stacks import add_stack_flags, resolve_stack, stack_help
 from airlock.stands.registry import (
     artifacts_path,
     delete_record,
@@ -45,7 +47,7 @@ from airlock.stands.registry import (
 
 __all__ = ["add_stand_parser", "cmd_stand"]
 
-_EPILOG = """\
+_EPILOG = f"""\
 lifecycle: creating -> starting -> seeding -> ready -> running -> collecting
            -> stopping -> destroyed (failure marks a stand `failed`; a stuck
            cleanup marks it `orphan`)
@@ -56,7 +58,8 @@ overrides built-in; or an explicit TOML file. Schema and phases:
 ROADMAP-STANDS.md
 
 exit codes: 0 ok, 1 test failure, 2 usage/config, 3 environment/backend;
-a test command's own exit code is passed through"""
+a test command's own exit code is passed through
+{stack_help()}"""
 
 _PLANNED = {"shell": "a later phase"}
 
@@ -75,7 +78,10 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
     subs.add_parser("list", help="List stands (profile, id, state, URL, age, directory)")
 
     up = subs.add_parser("up", help="Create a stand and leave it running for debugging")
-    up.add_argument("profile", help="Profile name (built-in/user/project) or TOML file")
+    up.add_argument(
+        "profile", nargs="?", help="Profile name (built-in/user/project), TOML file, or stack flags"
+    )
+    add_stack_flags(up)
     up.add_argument("--id", help="Explicit stand id (default: <profile>-<ts>-<hex>)")
     up.add_argument(
         "--keep", action="store_true",
@@ -88,7 +94,10 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
     test = subs.add_parser(
         "test", help="Ephemeral path: create -> run -> destroy; returns the test exit code"
     )
-    test.add_argument("profile", help="Profile name (built-in/user/project) or TOML file")
+    test.add_argument(
+        "profile", nargs="?", help="Profile name (built-in/user/project), TOML file, or stack flags"
+    )
+    add_stack_flags(test)
     test.add_argument(
         "--keep", action="store_true",
         help="Keep the stand after the run for interactive debugging",
@@ -131,7 +140,10 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
     build = fixture_subs.add_parser(
         "build", help="Build a fixture for a profile (create → seed → export → manifest)"
     )
-    build.add_argument("profile", help="Profile name (built-in/user/project) or TOML file")
+    build.add_argument(
+        "profile", nargs="?", help="Profile name (built-in/user/project), TOML file, or stack flags"
+    )
+    add_stack_flags(build)
 
 
 def cmd_stand(args: argparse.Namespace) -> int:
@@ -165,6 +177,24 @@ def _planned(command: str) -> int:
     return 2
 
 
+def _profile_arg(args: argparse.Namespace) -> str:
+    """Profile selector: a positional name/TOML path or the stack flags."""
+    runtime = getattr(args, "stack_runtime", None)
+    framework = getattr(args, "stack_framework", None)
+    if runtime is None and framework is None:
+        if args.profile is None:
+            raise ProfileError(
+                "no profile given: pass a profile name/TOML path "
+                "or stack flags (-bash, -py, -php, -node)"
+            )
+        return args.profile
+    if args.profile is not None:
+        raise ProfileError(
+            "pass either a profile (name or TOML path) or stack flags, not both"
+        )
+    return resolve_stack(runtime, framework)
+
+
 def _refuse_planned_flags(args: argparse.Namespace) -> int | None:
     for flag, phase in (("--ci", 6), ("--json", 6)):
         if getattr(args, flag.lstrip("-"), False):
@@ -187,7 +217,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
 
 
 def _cmd_up(args: argparse.Namespace) -> int:
-    profile = resolve_profile(args.profile)
+    profile = resolve_profile(_profile_arg(args))
     ensure_fixture_present(profile)
     instance = create_stand(profile, stand_id=args.id)
     print(f"[i] Stand {instance.id} ready (profile: {profile.name})")
@@ -219,7 +249,7 @@ def _cmd_test(args: argparse.Namespace) -> int:
     refused = _refuse_planned_flags(args)
     if refused is not None:
         return refused
-    profile = resolve_profile(args.profile)
+    profile = resolve_profile(_profile_arg(args))
     return _ephemeral_run(profile, keep=args.keep)
 
 
@@ -538,7 +568,7 @@ def _cmd_fixture(args: argparse.Namespace) -> int:
 
 
 def _cmd_fixture_build(args: argparse.Namespace) -> int:
-    profile = resolve_profile(args.profile)
+    profile = resolve_profile(_profile_arg(args))
     base_dir = build_fixture(profile)
     manifest = base_dir / "manifest.toml"
     print(f"[i] Fixture for profile {profile.name} built:")

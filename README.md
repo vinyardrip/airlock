@@ -233,6 +233,7 @@ afterwards. Design and phased roadmap: [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
 
 ```text
 airlock stand test bash        # smoke check: create → echo ok → destroy
+airlock stand test -php -wordpress # stack shorthand: resolves to the `wordpress` profile
 airlock stand test ./my.toml   # your profile: backend, source, seed, test command
 airlock stand test wordpress   # real DDEV WordPress: install → wp core is-installed → destroy
 airlock stand test my.toml --keep   # keep the stand after the run for debugging
@@ -260,6 +261,15 @@ leaves the stand detectable by `stand doctor` and repairable by
 policy controls this); records outlive the working directory so
 `stand list`/`stand doctor` can explain what happened. Exit codes: 0 ok,
 test command's own code on failure, 2 usage/config, 3 environment/backend.
+
+Stack flags are shorthand over profile names: one runtime flag
+(`-bash`, `-py`, `-php`, `-node`) plus at most one framework flag
+(`-wordpress`, `-laravel`, `-joomla`, `-drupal`, `-typo3`) resolve to a
+profile name (`wordpress`, `php-laravel`, …) through the same merge chain —
+project/user layers still override them. No standard convention exists for
+this, so airlock reuses ddev's project-type names and tox-style
+`<runtime>-<framework>` ids; the full table is in `airlock stand --help`,
+combos without a shipped profile are refused with a pointing error.
 
 The `ddev` backend runs a real WordPress on DDEV via `dpx` (requires
 `dpx`, `ddev` and Docker): the stand's working directory becomes a DDEV
@@ -502,6 +512,7 @@ WordPress/базу/uploads. Стенд создаётся под прогон и
 
 ```text
 airlock stand test bash        # дым: создать → echo ok → уничтожить
+airlock stand test -php -wordpress # stack-сокращение: резолвится в профиль `wordpress`
 airlock stand test ./my.toml   # свой профиль: бэкенд, source, seed, тест-команда
 airlock stand test wordpress   # настоящий DDEV WordPress: установка → wp core is-installed → уничтожение
 airlock stand test my.toml --keep   # оставить стенд после прогона для отладки
@@ -530,6 +541,16 @@ airlock stand prune            # починить упавшие стенды, �
 `stand list`/`stand doctor` могли объяснить, что произошло. Коды выхода:
 0 — успех, код тест-команды — при падении, 2 — ошибка
 использования/конфигурации, 3 — окружение/бэкенд.
+
+Флаги стеков — shorthand поверх имён профилей: один флаг рантайма
+(`-bash`, `-py`, `-php`, `-node`) плюс не более одного фреймворк-флага
+(`-wordpress`, `-laravel`, `-joomla`, `-drupal`, `-typo3`) резолвятся в имя
+профиля (`wordpress`, `php-laravel`, …) той же цепочкой слияния — проектный
+и пользовательский слои их по-прежнему перекрывают. Готовой конвенции для
+такого синтаксиса нет, поэтому airlock берёт имена project-type у DDEV и
+tox-стиль `<runtime>-<framework>` для профилей; полная таблица — в
+`airlock stand --help`, комбинации без готового профиля отклоняются с
+указанием на фазу.
 
 Бэкенд `ddev` поднимает настоящий WordPress на DDEV через `dpx` (нужны
 `dpx`, `ddev` и Docker): рабочий каталог стенда становится DDEV-проектом,
