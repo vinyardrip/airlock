@@ -37,6 +37,7 @@ def fake_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AIRLOCK_STAND_ROOT", str(tmp_path / "stands"))
     return home
 
 
@@ -239,14 +240,16 @@ def test_lock_is_free_without_lock_file(fake_home):
 
 def test_unrecorded_workdirs_lists_only_unknown_dirs(fake_home):
     write_record(_instance("bash-known", "2026-12-01T12:00:00+00:00"))
-    known_dir = work_root() / "bash-known"
+    root = work_root()
+    root.mkdir(parents=True)
+    known_dir = root / "bash-known"
     known_dir.mkdir()
-    stray = work_root() / "bash-stray"
+    stray = root / "bash-stray"
     stray.mkdir()
-    (work_root() / "file.txt").write_text("not a dir", encoding="utf-8")
+    (root / "file.txt").write_text("not a dir", encoding="utf-8")
 
     assert unrecorded_workdirs() == [stray]
 
     known_dir.rmdir()
     stray.rmdir()
-    (work_root() / "file.txt").unlink()
+    (root / "file.txt").unlink()
