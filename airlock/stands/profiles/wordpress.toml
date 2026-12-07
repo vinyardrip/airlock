@@ -6,5 +6,10 @@ backend = "ddev"
 timeout = "15m"
 keep_artifacts = "on-failure"
 
+# Preserve a SQL dump when the smoke command fails: the stand workdir (and
+# its database container) is removed right after the run.
+[artifacts]
+dump_db = "on-failure"
+
 [test]
 command = ["wp", "core", "is-installed"]

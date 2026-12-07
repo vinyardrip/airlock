@@ -26,6 +26,7 @@ def fake_home(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("AIRLOCK_STAND_ROOT", str(tmp_path / "stands"))
+    monkeypatch.setenv("AIRLOCK_STAND_MIN_FREE_GB", "0")
     return home
 
 
@@ -88,6 +89,35 @@ def test_nothing_left_behind_on_success(tmp_path):
     assert list(_work_root(tmp_path).iterdir()) == []
 
 
+def test_disk_guard_refuses_creation_without_side_effects(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIRLOCK_STAND_MIN_FREE_GB", "1000000")
+    with pytest.raises(BackendError, match="insufficient disk space"):
+        create_stand(_profile(tmp_path), stand_id="prof-no-space")
+    assert not (meta_root() / "prof-no-space").exists()
+    assert not (_work_root(tmp_path) / "prof-no-space").exists()
+
+
+def test_two_stands_run_in_parallel_without_collisions(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def run_one(_index):
+        command = (
+            "bash",
+            "-c",
+            'echo "$AIRLOCK_STAND_ID" > own-id.txt; sleep 0.3; '
+            'grep -qx "$AIRLOCK_STAND_ID" own-id.txt',
+        )
+        return lifecycle.test_profile(_profile(tmp_path, command=command))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reports = list(pool.map(run_one, range(2)))
+
+    assert [code for code, _instance, _failed in reports] == [0, 0]
+    ids = {instance.id for _code, instance, _failed in reports}
+    assert len(ids) == 2
+    assert list(_work_root(tmp_path).iterdir()) == []
+
+
 # --- artifacts policy ----------------------------------------------------------------
 
 def test_artifacts_kept_on_failure_only(tmp_path):
@@ -115,6 +145,126 @@ def test_artifacts_never_policy(tmp_path):
 def test_artifacts_always_policy(tmp_path):
     _, instance, _ = lifecycle.test_profile(_profile(tmp_path, keep_artifacts="always"))
     assert (artifacts_path(instance.id) / "run.log").is_file()
+
+
+# --- Phase 5: e2e artifacts ---------------------------------------------------------
+
+def test_staging_artifacts_kept_on_failure(tmp_path):
+    code, instance, _ = lifecycle.test_profile(
+        _profile(
+            tmp_path,
+            command=(
+                "bash",
+                "-c",
+                'echo shot > "$AIRLOCK_STAND_ARTIFACTS/screenshot.txt"; exit 1',
+            ),
+        )
+    )
+    assert code == 1
+    kept = artifacts_path(instance.id) / "screenshot.txt"
+    assert kept.read_text(encoding="utf-8").strip() == "shot"
+    assert (artifacts_path(instance.id) / "run.log").is_file()
+
+
+def test_staging_artifacts_follow_always_policy_on_success(tmp_path):
+    code, instance, _ = lifecycle.test_profile(
+        _profile(
+            tmp_path,
+            keep_artifacts="always",
+            command=(
+                "bash",
+                "-c",
+                'mkdir -p "$AIRLOCK_STAND_ARTIFACTS/trace"; '
+                'echo trace > "$AIRLOCK_STAND_ARTIFACTS/trace/trace.zip"',
+            ),
+        )
+    )
+    assert code == 0
+    kept = artifacts_path(instance.id) / "trace" / "trace.zip"
+    assert kept.read_text(encoding="utf-8").strip() == "trace"
+
+
+def test_staging_artifacts_discarded_on_success_by_default(tmp_path):
+    _, instance, _ = lifecycle.test_profile(
+        _profile(
+            tmp_path,
+            command=("bash", "-c", 'echo noise > "$AIRLOCK_STAND_ARTIFACTS/noise.txt"'),
+        )
+    )
+    assert not artifacts_path(instance.id).exists()
+    assert not (Path(instance.workdir) / ".airlock-artifacts").exists()
+
+
+def test_declared_artifact_directory_copied_on_failure(tmp_path):
+    code, instance, _ = lifecycle.test_profile(
+        _profile(
+            tmp_path,
+            artifact_paths=("test-results",),
+            command=(
+                "bash",
+                "-c",
+                "mkdir -p test-results && echo report > test-results/report.html; exit 2",
+            ),
+        )
+    )
+    assert code == 2
+    kept = artifacts_path(instance.id) / "test-results" / "report.html"
+    assert kept.read_text(encoding="utf-8").strip() == "report"
+
+
+def test_artifact_path_escaping_the_stand_is_ignored(tmp_path):
+    code, instance, _ = lifecycle.test_profile(
+        _profile(
+            tmp_path,
+            artifact_paths=("../outside.txt",),
+            command=("bash", "-c", "echo escape > ../outside.txt; exit 1"),
+        )
+    )
+    assert code == 1
+    assert not (artifacts_path(instance.id) / "outside.txt").exists()
+    assert not (artifacts_path(instance.id).parent / "outside.txt").exists()
+
+
+def test_failure_db_dump_collected(tmp_path, monkeypatch):
+    from airlock.stands.backends.local import LocalBackend
+
+    class DumpingBackend(LocalBackend):
+        def dump_database(self, target):
+            target.write_text("sql dump", encoding="utf-8")
+
+    monkeypatch.setattr(
+        lifecycle,
+        "get_backend",
+        lambda _name, profile, workdir: DumpingBackend(profile, workdir),
+    )
+    code, instance, _ = lifecycle.test_profile(
+        _profile(
+            tmp_path,
+            command=("bash", "-c", "exit 1"),
+            dump_db="on-failure",
+        )
+    )
+    assert code == 1
+    assert (artifacts_path(instance.id) / "database.sql").read_text(encoding="utf-8") == "sql dump"
+
+
+def test_db_dump_skipped_on_success_with_on_failure_policy(tmp_path, monkeypatch):
+    from airlock.stands.backends.local import LocalBackend
+
+    class DumpingBackend(LocalBackend):
+        def dump_database(self, target):
+            target.write_text("sql dump", encoding="utf-8")
+
+    monkeypatch.setattr(
+        lifecycle,
+        "get_backend",
+        lambda _name, profile, workdir: DumpingBackend(profile, workdir),
+    )
+    code, instance, _ = lifecycle.test_profile(
+        _profile(tmp_path, dump_db="on-failure", keep_artifacts="always")
+    )
+    assert code == 0
+    assert not (artifacts_path(instance.id) / "database.sql").exists()
 
 
 # --- persistent stands ----------------------------------------------------------------

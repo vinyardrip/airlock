@@ -37,6 +37,13 @@ class Backend(ABC):
     def stop(self, force: bool = False) -> None:
         """Tear the runtime down. Must tolerate being called after failures."""
 
+    def dump_database(self, target: Path) -> None:
+        """Write a database dump to `target` (best effort, database backends).
+
+        Used by the failure-artifact path (`[artifacts].dump_db`). The base
+        implementation is a no-op for backends without a database.
+        """
+
     @abstractmethod
     def url(self) -> str | None:
         """Public URL of the stand runtime, or None when there is none."""

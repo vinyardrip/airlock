@@ -26,6 +26,7 @@ def fake_paths(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("AIRLOCK_STAND_ROOT", str(tmp_path / "stands"))
+    monkeypatch.setenv("AIRLOCK_STAND_MIN_FREE_GB", "0")
     return home
 
 
@@ -105,14 +106,74 @@ def test_fixture_build_requires_ddev_profile(fake_paths):
     assert "requires the ddev backend" in err
 
 
-def test_planned_ci_json_flags_refused(fake_paths, tmp_path):
-    # Hidden phase-6 flags stay visible-but-refused (argparse.SUPPRESS in help).
+def test_test_json_summary(fake_paths, tmp_path):
     profile = tmp_path / "p.toml"
     profile.write_text(MINIMAL, encoding="utf-8")
-    for flag in ("--ci", "--json"):
-        code, _out, err = _run_cli("airlock", "stand", "test", str(profile), flag)
-        assert code == 2
-        assert "phase 6" in err
+    code, out, _err = _run_cli("airlock", "stand", "test", str(profile), "--json")
+    assert code == 0
+    data = json.loads(out)
+    assert data["v"] == 1
+    assert data["exit_code"] == 0
+    assert data["state"] == "destroyed"
+    assert data["timed_out"] is False
+    assert data["kept"] is False
+    assert data["cleanup_failed"] is False
+    assert data["ci"] is False
+    assert data["workdir"] is None
+    assert data["artifacts"] is None
+    assert data["url"] is None
+
+
+def test_test_ci_implies_json_and_sets_ci_env(fake_paths, tmp_path):
+    profile = tmp_path / "p.toml"
+    profile.write_text(
+        '[stand]\nbackend = "local"\n\n'
+        '[test]\ncommand = ["bash", "-c", "test \\"$CI\\" = 1"]\n',
+        encoding="utf-8",
+    )
+    code, out, err = _run_cli("airlock", "stand", "test", str(profile), "--ci")
+    assert code == 0, err
+    data = json.loads(out)
+    assert data["ci"] is True
+
+
+def test_test_json_failure_reports_artifacts(fake_paths, tmp_path):
+    profile = tmp_path / "p.toml"
+    profile.write_text(
+        '[stand]\nbackend = "local"\n\n[test]\ncommand = ["bash", "-c", "exit 7"]\n',
+        encoding="utf-8",
+    )
+    code, out, _err = _run_cli("airlock", "stand", "test", str(profile), "--json")
+    assert code == 7
+    data = json.loads(out)
+    assert data["exit_code"] == 7
+    assert data["artifacts"] and Path(data["artifacts"], "run.log").is_file()
+    assert data["log"] and Path(data["log"]).is_file()
+
+
+def test_test_json_keep_reports_workdir(fake_paths, tmp_path):
+    profile = tmp_path / "p.toml"
+    profile.write_text(MINIMAL, encoding="utf-8")
+    code, out, _err = _run_cli("airlock", "stand", "test", str(profile), "--json", "--keep")
+    assert code == 0
+    data = json.loads(out)
+    assert data["kept"] is True
+    assert Path(data["workdir"]).is_dir()
+    _code, _out, _err = _run_cli("airlock", "stand", "down", data["id"])
+
+
+def test_test_help_lists_ci_and_json(fake_paths):
+    out = io.StringIO()
+    old_argv = sys.argv
+    sys.argv = ["airlock", "stand", "test", "--help"]
+    try:
+        with redirect_stdout(out), pytest.raises(SystemExit) as excinfo:
+            cli.main()
+    finally:
+        sys.argv = old_argv
+    assert excinfo.value.code == 0
+    assert "--ci" in out.getvalue()
+    assert "--json" in out.getvalue()
 
 
 # --- exit-code contract ------------------------------------------------------------------
@@ -171,6 +232,13 @@ def test_doctor_empty_registry_ok(fake_paths):
     code, out, _err = _run_cli("airlock", "stand", "doctor")
     assert code == 0
     assert "Registry" in out
+
+
+def test_doctor_flags_low_disk(fake_paths, monkeypatch):
+    monkeypatch.setenv("AIRLOCK_STAND_MIN_FREE_GB", "1000000")
+    code, out, _err = _run_cli("airlock", "stand", "doctor")
+    assert code == 3
+    assert "[low]" in out
 
 
 def test_doctor_flags_stale_record(fake_paths):

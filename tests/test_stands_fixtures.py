@@ -38,6 +38,7 @@ def fake_home(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("AIRLOCK_STAND_ROOT", str(tmp_path / "stands"))
+    monkeypatch.setenv("AIRLOCK_STAND_MIN_FREE_GB", "0")
     return home
 
 

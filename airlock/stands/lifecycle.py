@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 import shutil
 import signal
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from airlock.stands.models import (
     BackendError,
     ProfileError,
     RunResult,
+    STAGING_ARTIFACTS_DIRNAME,
     StandError,
     StandInstance,
     StandProfile,
@@ -41,6 +43,7 @@ from airlock.stands.models import (
 )
 from airlock.stands.registry import (
     artifacts_dir,
+    ensure_disk_space,
     new_stand_id,
     read_record,
     record_dir,
@@ -52,11 +55,25 @@ from airlock.stands.runner import build_env, run_command
 
 __all__ = [
     "StandInterrupt",
+    "TestReport",
     "create_stand",
     "run_on_stand",
     "destroy_stand",
     "test_profile",
+    "test_profile_report",
 ]
+
+
+@dataclass(frozen=True)
+class TestReport:
+    """Outcome of the ephemeral `stand test` path (human and JSON output)."""
+
+    exit_code: int
+    instance: StandInstance
+    cleanup_failed: bool
+    run: RunResult | None
+    kept: bool
+
 
 _STAND_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}$")
 
@@ -131,6 +148,7 @@ def create_stand(
         from airlock.stands.fixtures import ensure_fixture_present
 
         ensure_fixture_present(profile)
+    ensure_disk_space(work_root())
     with stand_lock(sid, home):
         if read_record(sid, home) is not None:
             raise ProfileError(f"stand id {sid!r} is already in use")
@@ -227,6 +245,7 @@ def _run_locked(
 
     _transition(instance, StandState.RUNNING, home)
     env = build_env(profile, instance, workdir)
+    backend = get_backend(profile.backend, profile, workdir)
     try:
         result = run_command(
             list(profile.test_command),
@@ -244,7 +263,7 @@ def _run_locked(
     instance.exit_code = result.exit_code
     instance.runs += 1
     _transition(instance, StandState.COLLECTING, home)
-    _collect_artifacts(instance, result, profile, home)
+    _collect_artifacts(instance, result, profile, backend, home)
     _transition(instance, StandState.READY, home)
     return result
 
@@ -253,19 +272,87 @@ def _collect_artifacts(
     instance: StandInstance,
     result: RunResult,
     profile: StandProfile,
+    backend: Backend,
     home: Path | None,
 ) -> None:
-    """Apply the profile's keep_artifacts policy to the run log."""
-    policy = profile.keep_artifacts
+    """Apply the artifact policy: run log, staging dir, declared paths, DB dump.
+
+    Artifacts are best-effort: a collection failure must never turn a test
+    result into a stand failure. The test command writes to the staging dir
+    exposed as `AIRLOCK_STAND_ARTIFACTS`; `[artifacts].paths` covers tools
+    that insist on writing into the working directory itself.
+    """
     failed_run = result.exit_code != 0
+    policy = profile.keep_artifacts
     if policy == "never" or (policy == "on-failure" and not failed_run):
         return
-    target = artifacts_dir(instance.id, home) / result.log_path.name
+    target = artifacts_dir(instance.id, home)
+    _copy_artifact(result.log_path, target / result.log_path.name)
+
+    workdir = Path(instance.workdir)
+    staging = workdir / STAGING_ARTIFACTS_DIRNAME
+    if staging.is_dir():
+        _copy_tree_contents(staging, target)
+
+    for relative in profile.artifact_paths:
+        source = _artifact_source(workdir, relative)
+        if source is None:
+            continue
+        if source.is_dir():
+            _copy_tree(source, target / relative)
+        elif source.is_file():
+            _copy_artifact(source, target / relative)
+
+    if _db_dump_due(profile, failed_run):
+        try:
+            backend.dump_database(target / "database.sql")
+        except (OSError, BackendError):
+            pass
+
+
+def _db_dump_due(profile: StandProfile, failed_run: bool) -> bool:
+    return profile.dump_db == "always" or (
+        profile.dump_db == "on-failure" and failed_run
+    )
+
+
+def _artifact_source(workdir: Path, relative: str) -> Path | None:
+    """Resolve a declared artifact path, refusing escapes from the workdir."""
+    source = (workdir / relative).resolve()
     try:
-        shutil.copyfile(result.log_path, target)
+        source.relative_to(workdir.resolve())
+    except ValueError:
+        return None
+    return source
+
+
+def _copy_artifact(source: Path, target: Path) -> None:
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
     except OSError:
-        # Artifacts are best-effort; a missing log must not fail the run.
         pass
+
+
+def _copy_tree(source: Path, target: Path) -> None:
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
+    except (OSError, shutil.Error):
+        pass
+
+
+def _copy_tree_contents(source: Path, target: Path) -> None:
+    """Copy the entries of `source` into `target` (not the directory itself)."""
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    for entry in source.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            _copy_tree(entry, target / entry.name)
+        else:
+            _copy_artifact(entry, target / entry.name)
 
 
 def _resolve_record_profile(instance: StandInstance) -> StandProfile:
@@ -355,11 +442,22 @@ def test_profile(
 ) -> tuple[int, StandInstance, bool]:
     """Ephemeral path: create → run → destroy.
 
-    Returns (exit_code, instance, cleanup_failed). With `keep` the stand
-    stays `ready` for interactive debugging (down/run afterwards). SIGINT/
-    SIGTERM drive the same cleanup path; the interrupt exit code is 130. A
-    cleanup failure is flagged separately and never changes the returned
-    exit code (§4).
+    Returns (exit_code, instance, cleanup_failed). See `test_profile_report`
+    for the structured form used by `--json`/`--ci`.
+    """
+    report = test_profile_report(profile, home=home, keep=keep)
+    return report.exit_code, report.instance, report.cleanup_failed
+
+
+def test_profile_report(
+    profile: StandProfile, *, home: Path | None = None, keep: bool = False
+) -> TestReport:
+    """Ephemeral path returning the full report (run timing, log, kept state).
+
+    With `keep` the stand stays `ready` for interactive debugging (down/run
+    afterwards). SIGINT/SIGTERM drive the same cleanup path; the interrupt
+    exit code is 130. A cleanup failure is flagged separately and never
+    changes the returned exit code (§4).
     """
     _install_sigterm()
     try:
@@ -369,6 +467,7 @@ def test_profile(
         raise
     code = 0
     cleanup_failed = False
+    result = None
     try:
         try:
             result = run_on_stand(instance, profile, home=home)
@@ -382,7 +481,8 @@ def test_profile(
                 destroy_stand(instance.id, home=home)
             except BackendError:
                 cleanup_failed = True
-    return code, instance, cleanup_failed
+    final = read_record(instance.id, home) or instance
+    return TestReport(code, final, cleanup_failed, result, keep)
 
 
 _SIGTERM_PREVIOUS: int | None = None

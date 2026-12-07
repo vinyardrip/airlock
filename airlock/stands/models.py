@@ -39,6 +39,7 @@ __all__ = [
     "FixtureSpec",
     "StandInstance",
     "RunResult",
+    "STAGING_ARTIFACTS_DIRNAME",
 ]
 
 
@@ -52,6 +53,12 @@ class ProfileError(StandError):
 
 class BackendError(StandError):
     """Environment or backend failure: missing tool, cleanup failure (exit 3)."""
+
+
+# Workdir-relative staging directory the test command writes artifacts to
+# (`AIRLOCK_STAND_ARTIFACTS`). The lifecycle copies it to the registry only
+# when the profile's keep_artifacts policy allows.
+STAGING_ARTIFACTS_DIRNAME = ".airlock-artifacts"
 
 
 class StandState(str, Enum):
@@ -138,6 +145,8 @@ class StandProfile:
     origin: Path | None = None
     source_plugins: tuple[Path, ...] = ()
     fixture: FixtureSpec | None = None
+    artifact_paths: tuple[str, ...] = ()
+    dump_db: str = "never"  # "always" | "on-failure" | "never"
 
 
 @dataclass

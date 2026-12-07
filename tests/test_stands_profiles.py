@@ -87,6 +87,9 @@ command = ["bash", "-c", "seed"]
 command = ["pytest", "-q"]
 env = { WP_DEBUG = "1" }
 env_passthrough = ["API_TOKEN"]
+
+[artifacts]
+paths = ["test-results", "playwright-report"]
 """
     src = tmp_path / "src"
     src.mkdir()
@@ -100,6 +103,8 @@ env_passthrough = ["API_TOKEN"]
     assert profile.test_command == ("pytest", "-q")
     assert profile.test_env == {"WP_DEBUG": "1"}
     assert profile.env_passthrough == ("API_TOKEN",)
+    assert profile.artifact_paths == ("test-results", "playwright-report")
+    assert profile.dump_db == "never"
 
 
 def test_relative_source_resolves_against_cwd(tmp_path, monkeypatch):
@@ -152,6 +157,17 @@ def test_home_relative_source_expands(tmp_path, monkeypatch):
         '[stand]\nbackend = "local"\n\n[test]\ncommand = ["true"]\nenv = { WP_DEBUG = 1 }\n',
         # non-list env_passthrough
         '[stand]\nbackend = "local"\n\n[test]\ncommand = ["true"]\nenv_passthrough = "TOKEN"\n',
+        # artifacts paths must be a list of strings
+        '[stand]\nbackend = "local"\n\n[artifacts]\npaths = "test-results"\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "local"\n\n[artifacts]\npaths = [42]\n\n[test]\ncommand = ["true"]\n',
+        # artifact paths must stay inside the stand
+        '[stand]\nbackend = "local"\n\n[artifacts]\npaths = ["/tmp/out"]\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "local"\n\n[artifacts]\npaths = ["../out"]\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "local"\n\n[artifacts]\npaths = ["."]\n\n[test]\ncommand = ["true"]\n',
+        # bad dump policy
+        '[stand]\nbackend = "ddev"\n\n[artifacts]\ndump_db = "sometimes"\n\n[test]\ncommand = ["true"]\n',
+        # DB dumps are a ddev feature
+        '[stand]\nbackend = "local"\n\n[artifacts]\ndump_db = "on-failure"\n\n[test]\ncommand = ["true"]\n',
     ],
 )
 def test_invalid_profiles_rejected(tmp_path, body):
@@ -184,6 +200,23 @@ def test_fixture_section_now_supported(tmp_path):
     profile = load_profile_file(path)
     assert profile.fixture is not None
     assert profile.fixture.db.name == "x.sql.gz"
+
+
+def test_dump_db_policy_supported_on_ddev(tmp_path):
+    path = _write_profile(
+        tmp_path,
+        '[stand]\nbackend = "ddev"\n\n[artifacts]\ndump_db = "on-failure"\n\n[test]\ncommand = ["true"]\n',
+    )
+    profile = load_profile_file(path)
+    assert profile.dump_db == "on-failure"
+
+
+def test_builtin_wordpress_dumps_failed_runs(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    profile = resolve_profile("wordpress")
+    assert profile.backend == "ddev"
+    assert profile.dump_db == "on-failure"
 
 
 def test_invalid_toml_reported(tmp_path):

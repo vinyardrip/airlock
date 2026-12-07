@@ -40,7 +40,7 @@ import shutil
 from pathlib import Path
 
 from airlock.stands.backends.local import DEFAULT_EXCLUDES, LocalBackend
-from airlock.stands.models import BackendError
+from airlock.stands.models import BackendError, STAGING_ARTIFACTS_DIRNAME
 from airlock.stands.registry import artifacts_dir
 from airlock.stands.runner import run_command
 
@@ -73,6 +73,7 @@ class DdevBackend(LocalBackend):
             ) from exc
         (self.workdir / "logs").mkdir(exist_ok=True)
         (self.workdir / "home").mkdir(exist_ok=True)
+        (self.workdir / STAGING_ARTIFACTS_DIRNAME).mkdir(exist_ok=True)
 
         name = project_name_for(self.workdir.name)
         self._ddev(
@@ -102,35 +103,149 @@ class DdevBackend(LocalBackend):
 
     def stop(self, force: bool = False) -> None:
         if (self.workdir / ".ddev" / "config.yaml").is_file():
-            self._dpx_ddev(["delete", "-Oy"], "ddev-delete")
+            self._delete_configured(force=force)
             return
         if not self.workdir.exists():
             # The workdir is gone but the project may still be registered
             # globally. dpx would show an interactive project picker without
             # --here, so delete by the derived name via ddev directly. The
             # log lands in the registry artifacts (the workdir is gone).
-            name = project_name_for(self.workdir.name)
-            log = artifacts_dir(self.workdir.name) / "ddev-delete.log"
-            result = run_command(
-                ["ddev", "delete", "-Oy", name],
-                cwd=self.workdir.parent,
-                env=_op_env(),
-                timeout=self.profile.timeout_seconds,
-                log_path=log,
-            )
-            if result.exit_code == 0:
-                return
-            output = log.read_text(encoding="utf-8", errors="replace").lower()
-            if "could not find project" in output:
-                return  # never registered: nothing to clean
-            raise BackendError(
-                f"ddev delete failed with exit code {result.exit_code} (log: {log})"
-            )
+            self._delete_by_name(force=force)
         # Workdir exists but was never configured: nothing to tear down.
+
+    def _delete_configured(self, *, force: bool) -> None:
+        result = self._execute(self._dpx_cmd(["delete", "-Oy"]), "ddev-delete")
+        self._check_delete(result, force=force)
+
+    def _delete_by_name(self, *, force: bool) -> None:
+        name = project_name_for(self.workdir.name)
+        log = artifacts_dir(self.workdir.name) / "ddev-delete.log"
+        result = run_command(
+            ["ddev", "delete", "-Oy", name],
+            cwd=self.workdir.parent,
+            env=_op_env(),
+            timeout=self.profile.timeout_seconds,
+            log_path=log,
+        )
+        if result.exit_code == 0:
+            return
+        output = log.read_text(encoding="utf-8", errors="replace").lower()
+        if "could not find project" in output:
+            return  # never registered: nothing to clean
+        self._check_delete(result, force=force, log=log)
+
+    def _check_delete(self, result, *, force: bool, log: Path | None = None) -> None:
+        if result.exit_code == 0 and not result.timed_out:
+            return
+        if not force:
+            path = log or self._log_path("ddev-delete")
+            detail = ""
+            try:
+                lines = [
+                    line
+                    for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if line.strip()
+                ]
+                if lines:
+                    detail = " | " + " | ".join(lines[-3:])
+            except OSError:
+                pass
+            raise BackendError(
+                f"ddev delete failed with exit code {result.exit_code} (log: {path}){detail}"
+            )
+        # Stuck backend: ddev could not remove the project (hung daemon,
+        # removed workdir). Remove its containers directly, scoped by the
+        # DDEV project label so nothing else on the machine is touched.
+        self._force_remove_containers()
+
+    def _force_remove_containers(self) -> None:
+        name = project_name_for(self.workdir.name)
+        log_dir = self.workdir / "logs"
+        if not log_dir.is_dir():
+            log_dir = artifacts_dir(self.workdir.name)
+        label = f"com.ddev.site-name={name}"
+        ps_log = log_dir / "docker-force-ps.log"
+        ids_result = run_command(
+            ["docker", "ps", "-aq", "--filter", f"label={label}"],
+            cwd=self.workdir.parent if self.workdir.parent.exists() else Path.cwd(),
+            env=_op_env(),
+            timeout=60,
+            log_path=ps_log,
+        )
+        if ids_result.exit_code != 0:
+            raise BackendError(
+                f"docker ps failed with exit code {ids_result.exit_code} (log: {ps_log})"
+            )
+        ids = [
+            line.strip()
+            for line in ps_log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if ids:
+            rm_log = log_dir / "docker-force-rm.log"
+            rm = run_command(
+                ["docker", "rm", "-f", *ids],
+                cwd=ps_log.parent,
+                env=_op_env(),
+                timeout=120,
+                log_path=rm_log,
+            )
+            if rm.exit_code != 0:
+                raise BackendError(
+                    f"docker rm failed with exit code {rm.exit_code} (log: {rm_log})"
+                )
+        self._force_remove_volumes(name, log_dir)
+
+    def _force_remove_volumes(self, name: str, log_dir: Path) -> None:
+        label = f"com.ddev.site-name={name}"
+        ps_log = log_dir / "docker-force-volume-ps.log"
+        result = run_command(
+            ["docker", "volume", "ls", "-q", "--filter", f"label={label}"],
+            cwd=log_dir,
+            env=_op_env(),
+            timeout=60,
+            log_path=ps_log,
+        )
+        if result.exit_code != 0:
+            return  # volumes are best-effort; containers are the hard part
+        volumes = [
+            line.strip()
+            for line in ps_log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if not volumes:
+            return
+        rm_log = log_dir / "docker-force-volume-rm.log"
+        rm = run_command(
+            ["docker", "volume", "rm", *volumes],
+            cwd=log_dir,
+            env=_op_env(),
+            timeout=120,
+            log_path=rm_log,
+        )
+        if rm.exit_code != 0:
+            raise BackendError(
+                f"docker volume rm failed with exit code {rm.exit_code} (log: {rm_log})"
+            )
 
     def url(self) -> str | None:
         url = self._describe_url()
         return url or self._derived_url()
+
+    def dump_database(self, target: Path) -> None:
+        """Export the stand database to `target` (host path). Best effort."""
+        relative = "logs/airlock-db-dump.sql"
+        dump = self.workdir / relative
+        result = self._execute(
+            self._dpx_cmd(["wp", "db", "export", relative]), "wp-db-export"
+        )
+        if result.exit_code != 0 or not dump.is_file():
+            raise BackendError(
+                f"wp db export failed with exit code {result.exit_code} "
+                f"(log: {self._log_path('wp-db-export')})"
+            )
+        shutil.copyfile(dump, target)
+        dump.unlink(missing_ok=True)
 
     # --- internals -----------------------------------------------------------
 

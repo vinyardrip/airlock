@@ -17,13 +17,20 @@ the test result.
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from airlock.stands.fixtures import build_fixture, ensure_fixture_present
-from airlock.stands.lifecycle import create_stand, destroy_stand, run_on_stand, test_profile
+from airlock.stands.lifecycle import (
+    create_stand,
+    destroy_stand,
+    run_on_stand,
+    test_profile_report,
+)
 from airlock.stands.models import (
     BackendError,
     ProfileError,
@@ -37,12 +44,15 @@ from airlock.stands.registry import (
     artifacts_path,
     delete_record,
     format_age,
+    free_disk_bytes,
     list_records,
     format_stand_table,
     lock_is_free,
+    min_free_bytes,
     read_record,
     record_dir,
     unrecorded_workdirs,
+    work_root,
 )
 
 __all__ = ["add_stand_parser", "cmd_stand"]
@@ -102,8 +112,11 @@ def add_stand_parser(stand: argparse.ArgumentParser) -> None:
         "--keep", action="store_true",
         help="Keep the stand after the run for interactive debugging",
     )
-    test.add_argument("--ci", action="store_true", help=argparse.SUPPRESS)
-    test.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
+    test.add_argument(
+        "--ci", action="store_true",
+        help="CI mode: JSON summary, CI=1 for the test command, no prompts (implies --json)",
+    )
+    test.add_argument("--json", action="store_true", help="Print a machine-readable JSON summary")
 
     down = subs.add_parser("down", help="Destroy a stand (idempotent)")
     down.add_argument("stand", help="Stand id")
@@ -195,18 +208,6 @@ def _profile_arg(args: argparse.Namespace) -> str:
     return resolve_stack(runtime, framework)
 
 
-def _refuse_planned_flags(args: argparse.Namespace) -> int | None:
-    for flag, phase in (("--ci", 6), ("--json", 6)):
-        if getattr(args, flag.lstrip("-"), False):
-            print(
-                f"[err] '{flag}' is planned for phase {phase}; "
-                "see ROADMAP-STANDS.md §11.",
-                file=sys.stderr,
-            )
-            return 2
-    return None
-
-
 def _cmd_list(args: argparse.Namespace) -> int:
     records = list_records()
     if not records:
@@ -246,24 +247,37 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_test(args: argparse.Namespace) -> int:
-    refused = _refuse_planned_flags(args)
-    if refused is not None:
-        return refused
     profile = resolve_profile(_profile_arg(args))
-    return _ephemeral_run(profile, keep=args.keep)
+    if args.ci:
+        # CI=1 is the de-facto signal for tools (Playwright, npm, pytest) to
+        # disable interactive UI; the backend already runs DDEV with
+        # DDEV_NONINTERACTIVE=true.
+        profile = replace(profile, test_env={**profile.test_env, "CI": "1"})
+    return _ephemeral_run(
+        profile,
+        keep=args.keep,
+        json_mode=args.json or args.ci,
+        ci=args.ci,
+    )
 
 
-def _ephemeral_run(profile, keep: bool = False) -> int:
+def _ephemeral_run(
+    profile, keep: bool = False, *, json_mode: bool = False, ci: bool = False
+) -> int:
     ensure_fixture_present(profile)
-    code, instance, cleanup_failed = test_profile(profile, keep=keep)
-    if cleanup_failed:
+    report = test_profile_report(profile, keep=keep)
+    instance = report.instance
+    if report.cleanup_failed:
         print(
             f"[!] Cleanup failed; stand {instance.id} marked orphan. "
             f"Retry: airlock stand down {instance.id} --force, "
             f"or remove: rm -rf {instance.workdir}",
             file=sys.stderr,
         )
-    elif keep:
+    if json_mode:
+        print(json.dumps(_test_summary(report, ci=ci), ensure_ascii=False))
+        return report.exit_code
+    if keep and not report.cleanup_failed:
         if instance.state is StandState.READY:
             print(f"[i] Stand {instance.id} (profile: {profile.name}) kept for debugging")
             print(f"[i] Working directory: {instance.workdir}")
@@ -274,15 +288,46 @@ def _ephemeral_run(profile, keep: bool = False) -> int:
                 f"[i] Stand {instance.id} kept (state: {instance.state.value}, "
                 f"workdir: {instance.workdir})"
             )
-    else:
+    elif not report.cleanup_failed:
         print(f"[i] Stand {instance.id} (profile: {profile.name}) destroyed")
-    if code == 0:
+    if report.exit_code == 0:
         print("[i] Test command passed.")
-    elif code == 130:
+    elif report.exit_code == 130:
         print("[i] Interrupted; stand cleaned up.")
     else:
-        print(f"[!] Test command failed (exit {code}).")
-    return code
+        print(f"[!] Test command failed (exit {report.exit_code}).")
+    return report.exit_code
+
+
+def _test_summary(report, *, ci: bool) -> dict:
+    """Machine-readable `stand test --json` payload (schema v1)."""
+    instance = report.instance
+    result = report.run
+    artifacts = artifacts_path(instance.id)
+    log = None
+    if result is not None:
+        kept_log = artifacts / result.log_path.name
+        log = kept_log if kept_log.is_file() else result.log_path
+        if not log.is_file():
+            log = None
+    return {
+        "v": 1,
+        "id": instance.id,
+        "profile": instance.profile,
+        "backend": instance.backend,
+        "state": instance.state.value,
+        "url": instance.url,
+        "workdir": instance.workdir if Path(instance.workdir).exists() else None,
+        "exit_code": report.exit_code,
+        "timed_out": bool(result and result.timed_out),
+        "seconds": round(result.seconds, 3) if result else None,
+        "log": str(log) if log else None,
+        "artifacts": str(artifacts) if artifacts.is_dir() else None,
+        "kept": report.kept,
+        "cleanup_failed": report.cleanup_failed,
+        "last_error": instance.last_error,
+        "ci": ci,
+    }
 
 
 def _report_run(result) -> int:
@@ -343,6 +388,20 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             print(f"  [ok] {tool} — DDEV backend")
         else:
             print(f"  [missing] {tool} — only needed for ddev profiles")
+
+    print("[i] Disk:")
+    root = work_root()
+    free = free_disk_bytes(root)
+    required = min_free_bytes()
+    if free < required:
+        problems += 1
+        print(
+            f"  [low] {free / 1024**3:.1f} GiB free at {root}; "
+            f"need {required / 1024**3:.1f} GiB "
+            "(AIRLOCK_STAND_MIN_FREE_GB=0 disables the guard)"
+        )
+    else:
+        print(f"  [ok] {free / 1024**3:.1f} GiB free at {root}")
 
     print("[i] Registry:")
     records = list_records()

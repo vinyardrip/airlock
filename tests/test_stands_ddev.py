@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import airlock.stands.lifecycle as lifecycle
+from airlock.stands.backends import get_backend
 from airlock.stands.backends.ddev import project_name_for
 from airlock.stands.lifecycle import create_stand, destroy_stand
 from airlock.stands.models import BackendError, StandProfile, StandState
@@ -27,6 +28,7 @@ def fake_home(tmp_path, monkeypatch):
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("AIRLOCK_STAND_ROOT", str(tmp_path / "stands"))
+    monkeypatch.setenv("AIRLOCK_STAND_MIN_FREE_GB", "0")
     return home
 
 
@@ -67,6 +69,9 @@ case "$1" in
     ;;
   wp)
     echo "HOME=$HOME" >> "$DDEV_STUB_LOG"
+    if [[ "$2" == "db" && "$3" == "export" ]]; then
+      printf 'SQL DUMP\\n' > "$4"
+    fi
     ;;
   delete)
     if [[ -n "$DDEV_STUB_DELETE_NOTFOUND" ]]; then
@@ -98,7 +103,21 @@ echo "unexpected dpx invocation: $*" >&2
 exit 97
 """
 
-    for name, body in (("ddev", ddev_stub), ("dpx", dpx_stub)):
+    docker_stub = """\
+#!/usr/bin/env bash
+echo "docker $*" >> "$DDEV_STUB_LOG"
+case "$1" in
+  ps) echo "container-abc123" ;;
+  volume)
+    if [[ "$2" == "ls" ]]; then
+      echo "volume-def456"
+    fi
+    ;;
+esac
+exit 0
+"""
+
+    for name, body in (("ddev", ddev_stub), ("dpx", dpx_stub), ("docker", docker_stub)):
         path = stub_dir / name
         path.write_text(body, encoding="utf-8")
         path.chmod(0o755)
@@ -238,6 +257,21 @@ def test_delete_failure_marks_orphan(stub_log, monkeypatch):
     assert "docker daemon exploded" in record.last_error
 
 
+def test_force_down_removes_stuck_ddev_containers(stub_log, monkeypatch):
+    instance = create_stand(_ddev_profile(), stand_id="wp-force")
+    monkeypatch.setenv("DDEV_STUB_DELETE_FAIL", "docker daemon hung")
+
+    destroy_stand(instance.id, force=True)
+
+    assert read_record(instance.id).state is StandState.DESTROYED
+    assert not Path(instance.workdir).exists()
+    calls = "\n".join(_calls(stub_log))
+    assert "docker ps -aq --filter label=com.ddev.site-name=wp-force" in calls
+    assert "docker rm -f container-abc123" in calls
+    assert "docker volume ls -q --filter label=com.ddev.site-name=wp-force" in calls
+    assert "docker volume rm volume-def456" in calls
+
+
 def test_config_failure_marks_failed_and_cleans_up(stub_log, monkeypatch):
     monkeypatch.setenv("DDEV_STUB_FAIL_CONFIG", "1")
 
@@ -258,6 +292,19 @@ def test_describe_garbage_falls_back_to_derived_url(stub_log, monkeypatch):
     instance = create_stand(_ddev_profile(), stand_id="wp-fallback")
 
     assert instance.url == "https://wp-fallback.ddev.site"
+    destroy_stand(instance.id)
+
+
+def test_dump_database_exports_into_workdir_then_target(stub_log, tmp_path):
+    instance = create_stand(_ddev_profile(), stand_id="wp-dump")
+    backend = get_backend("ddev", _ddev_profile(), Path(instance.workdir))
+    target = tmp_path / "failure-db.sql"
+
+    backend.dump_database(target)
+
+    assert target.read_text(encoding="utf-8") == "SQL DUMP\n"
+    assert not (Path(instance.workdir) / "logs" / "airlock-db-dump.sql").exists()
+    assert "dpx ddev wp db export logs/airlock-db-dump.sql --here" in _calls(stub_log)
     destroy_stand(instance.id)
 
 
@@ -296,6 +343,7 @@ def test_wordpress_builtin_profile():
     assert profile.backend == "ddev"
     assert profile.test_command == ("wp", "core", "is-installed")
     assert profile.timeout_seconds == 900
+    assert profile.dump_db == "on-failure"
 
 
 def test_user_profile_can_override_wordpress(stub_log, monkeypatch):

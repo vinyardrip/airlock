@@ -51,7 +51,7 @@ _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 _DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 
-_TOP_LEVEL_SECTIONS = ("stand", "source", "seed", "test", "fixture", "backend")
+_TOP_LEVEL_SECTIONS = ("stand", "source", "seed", "test", "fixture", "artifacts", "backend")
 
 _SECTION_KEYS = {
     "stand": ("backend", "timeout", "keep_artifacts"),
@@ -59,6 +59,7 @@ _SECTION_KEYS = {
     "seed": ("command",),
     "test": ("command", "env", "env_passthrough"),
     "fixture": ("db", "uploads", "manifest"),
+    "artifacts": ("paths", "dump_db"),
     "backend": (),  # reserved, rejected at build time
 }
 
@@ -267,6 +268,23 @@ def _build_profile(
     if "fixture" in data:
         fixture = _build_fixture_spec(name, data["fixture"], display)
 
+    artifacts = data.get("artifacts", {})
+    artifact_paths = tuple(
+        _artifact_path(entry, f"{display}: artifacts.paths")
+        for entry in _string_list(artifacts.get("paths", []), f"{display}: artifacts.paths")
+    )
+    dump_db = artifacts.get("dump_db", "never")
+    if dump_db not in VALID_KEEP_ARTIFACTS:
+        raise ProfileError(
+            f"{display}: artifacts.dump_db must be one of "
+            f"{', '.join(VALID_KEEP_ARTIFACTS)}"
+        )
+    if dump_db != "never" and backend != "ddev":
+        raise ProfileError(
+            f"{display}: artifacts.dump_db requires the ddev backend "
+            f"(profile uses {backend!r})"
+        )
+
     return StandProfile(
         name=name,
         backend=backend,
@@ -281,6 +299,8 @@ def _build_profile(
         origin=origin,
         source_plugins=plugins,
         fixture=fixture,
+        artifact_paths=artifact_paths,
+        dump_db=dump_db,
     )
 
 
@@ -313,4 +333,17 @@ def _build_fixture_spec(name: str, section: dict, display: str) -> FixtureSpec:
 def _string_list(value: object, where: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ProfileError(f"{where} must be a list of strings")
+    return value
+
+
+def _artifact_path(value: str, where: str) -> str:
+    """Validate one workdir-relative artifact path from `[artifacts].paths`."""
+    if not value.strip():
+        raise ProfileError(f"{where} entries must not be empty")
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts or path == Path("."):
+        raise ProfileError(
+            f"{where} entry {value!r} must be a relative path inside the stand "
+            "(no '..', no leading '/')"
+        )
     return value

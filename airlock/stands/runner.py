@@ -25,8 +25,13 @@ import subprocess
 import time
 from pathlib import Path
 
-from airlock.stands.models import BackendError, RunResult, StandInstance, StandProfile
-from airlock.stands.registry import artifacts_path
+from airlock.stands.models import (
+    BackendError,
+    RunResult,
+    STAGING_ARTIFACTS_DIRNAME,
+    StandInstance,
+    StandProfile,
+)
 
 __all__ = ["ALLOWED_ENV", "build_env", "run_command"]
 
@@ -54,7 +59,7 @@ def build_env(
     env["AIRLOCK_STAND_DIR"] = str(workdir)
     if instance.url:
         env["AIRLOCK_STAND_URL"] = instance.url
-    env["AIRLOCK_STAND_ARTIFACTS"] = str(artifacts_path(instance.id))
+    env["AIRLOCK_STAND_ARTIFACTS"] = str(workdir / STAGING_ARTIFACTS_DIRNAME)
     env.update(profile.test_env)
     for key in profile.env_passthrough:
         if key in os.environ:

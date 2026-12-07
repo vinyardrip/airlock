@@ -16,7 +16,7 @@ import shutil
 from pathlib import Path
 
 from airlock.stands.backends.base import Backend
-from airlock.stands.models import BackendError
+from airlock.stands.models import BackendError, STAGING_ARTIFACTS_DIRNAME
 
 __all__ = ["LocalBackend", "DEFAULT_EXCLUDES"]
 
@@ -46,6 +46,7 @@ class LocalBackend(Backend):
             self._copy_source(self.profile.source_path)
         (self.workdir / "home").mkdir(exist_ok=True)
         (self.workdir / "logs").mkdir(exist_ok=True)
+        (self.workdir / STAGING_ARTIFACTS_DIRNAME).mkdir(exist_ok=True)
 
     def _copy_source(self, source: Path) -> None:
         if not source.is_dir():

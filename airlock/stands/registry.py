@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from airlock.stands.models import (
+    BackendError,
     ProfileError,
     StandError,
     StandInstance,
@@ -51,9 +52,54 @@ __all__ = [
     "stand_lock",
     "lock_is_free",
     "unrecorded_workdirs",
+    "min_free_bytes",
+    "free_disk_bytes",
+    "ensure_disk_space",
 ]
 
 DEFAULT_WORK_ROOT = "/tmp/opencode/airlock/stands"
+
+# Phase 6 disk guard: refuse to create a stand below this much free space.
+# Overridable with AIRLOCK_STAND_MIN_FREE_GB (0 disables the guard).
+DEFAULT_MIN_FREE_BYTES = 1024**3
+
+
+def min_free_bytes() -> int:
+    """Required free bytes, from AIRLOCK_STAND_MIN_FREE_GB (default 1 GiB)."""
+    raw = os.environ.get("AIRLOCK_STAND_MIN_FREE_GB")
+    if raw is None:
+        return DEFAULT_MIN_FREE_BYTES
+    try:
+        gigabytes = float(raw)
+    except ValueError as exc:
+        raise ProfileError(
+            f"AIRLOCK_STAND_MIN_FREE_GB must be a number, got {raw!r}"
+        ) from exc
+    if gigabytes < 0:
+        raise ProfileError("AIRLOCK_STAND_MIN_FREE_GB must not be negative")
+    return int(gigabytes * 1024**3)
+
+
+def free_disk_bytes(path: Path) -> int:
+    """Free bytes on the filesystem that will hold `path` (nearest ancestor)."""
+    probe = path
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    return shutil.disk_usage(probe).free
+
+
+def ensure_disk_space(path: Path) -> None:
+    """Raise BackendError when `path`'s filesystem is below the disk guard."""
+    required = min_free_bytes()
+    if required == 0:
+        return
+    free = free_disk_bytes(path)
+    if free < required:
+        raise BackendError(
+            f"insufficient disk space for a stand: {free / 1024**3:.1f} GiB free "
+            f"at {path}, need {required / 1024**3:.1f} GiB "
+            "(override with AIRLOCK_STAND_MIN_FREE_GB; 0 disables the guard)"
+        )
 
 
 def meta_root(home: Path | None = None) -> Path:
