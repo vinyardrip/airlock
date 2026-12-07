@@ -1,0 +1,11 @@
+{
+  "created_at": "2026-11-04T20:04:24.401486",
+  "project_name": "airlock",
+  "created_with_ck": "0.14.4",
+  "tools": {
+    "python3.8+": true,
+    "git": true,
+    "fzf": true,
+    "jq": true
+  }
+}

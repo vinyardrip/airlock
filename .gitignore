@@ -28,5 +28,5 @@ htmlcov/
 .vscode/
 *.swp
 
-# context-keeper
-.ck/HISTORY.md
+# ck migration backups (see `ck migrate --apply`)
+.ck_backup_*/

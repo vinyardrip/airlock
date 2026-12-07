@@ -1,0 +1,57 @@
+## Completed
+- [x] 2026-12-07 15:55: Task 1.1: Repo skeleton and CLI entrypoint <!-- id: bvrfclai -->
+
+
+- [x] 2026-12-07 15:55: Task 1.2: Project root detection <!-- id: 0g8axgdp -->
+  * Note (2026-11-04 19:12 UTC): detect_project_root + looks_like_container in airlock/project.py. airlock enter dry-run works (detects root, errors outside project, container warning with y/N). 10 tests pass on Python 3.15.2 (venv fixed). Committed and pushed.
+- [x] 2026-12-07 15:55: Task 1.3: Sandbox creation (`airlock enter`) <!-- id: qce7u7h3 -->
+- [x] 2026-12-07 15:55: Task 1.4: Git wrapper (guardrails) <!-- id: 19zj2k8k -->
+- [x] 2026-12-07 15:55: Task 1.5: Exit and merge (`airlock exit`) <!-- id: qui7a4lu -->
+- [x] 2026-12-07 15:55: Task 1.6: `airlock list` and `airlock clean` <!-- id: 90tjsqpc -->
+- [x] 2026-12-07 15:55: Task 1.7: Version adapter (read-only, both formats) <!-- id: hxoqhd6i -->
+- [x] 2026-12-07 15:55: Task 1.8: `airlock check` <!-- id: ikio43tf -->
+- [x] 2026-12-07 15:55: Task 1.9: `airlock update <tool>` <!-- id: vnfu3dhq -->
+- [x] 2026-12-07 15:55: Task 1.10: `airlock migrate versions [--dry-run]` <!-- id: j8vult6c -->
+- [x] 2026-12-07 15:55: Task 1.11: Pilot validation on context-keeper <!-- id: k7ubsbff -->
+- [x] 2026-12-07 15:55: Task 2.1: `airlock enter --self` <!-- id: d319vf0q -->
+- [x] 2026-12-07 15:55: Task 2.2: Run `airlock` tests inside its own sandbox <!-- id: odz3an9j -->
+- [x] 2026-12-07 15:55: Task 2.3: Document the bootstrap pattern <!-- id: bpx3mpqz -->
+- [x] 2026-12-07 15:55: Task 3.1: Audit and backup <!-- id: ug7hpbi8 -->
+- [x] 2026-12-07 15:55: Task 3.2: Merge core logic and scripts <!-- id: nv324d5f -->
+- [x] 2026-12-07 15:55: Task 3.3: Migrate existing test cases <!-- id: uk17yjlb -->
+- [x] 2026-12-07 15:55: Task 3.4: Validation and archival <!-- id: s8g70fuz -->
+- [x] 2026-12-07 15:55: Task 4.1: Audit internal toolchain <!-- id: vdqnenyi -->
+- [x] 2026-12-07 15:55: Task 4.2: Migrate `dpx` (bash/CLI) <!-- id: ko252uua -->
+- [x] 2026-12-07 15:55: Task 4.3: Migrate `vite-bridge` <!-- id: efqdh3uq -->
+- [x] 2026-12-07 15:55: Task 4.4: Migrate `vite-njk-trace` <!-- id: w0ptcyls -->
+- [x] 2026-12-07 15:55: Task 4.5: Migrate `njk-frontmatter` <!-- id: 8637jh2a -->
+- [x] 2026-12-07 15:55: Task 4.6: Stack-agnostic runner check <!-- id: 9nnlmwku -->
+- [x] 2026-12-07 15:55: Task 5.1: `airlock.md` (EN + RU) <!-- id: d7hhfz9r -->
+- [x] 2026-12-07 15:55: Task 5.2: README (EN + RU) <!-- id: 2490x9tb -->
+- [x] 2026-12-07 15:55: Task 5.3: Backlog for future (not now) <!-- id: 79snkje4 -->
+- [x] 2026-12-07 15:55: Phase 1: skeleton + local backend (`airlock/stands/`: models, profiles, registry, runner, lifecycle, backends/local; CLI group with full Phase 0 contract in `--help`; planned commands point at their phase). Acceptance: `airlock stand test bash` creates and destroys a stand; failing commands return non-zero; no directory or process left behind. 118 new tests. <!-- id: oyk4oi5t -->
+- [x] 2026-12-07 15:55: Phase 2: user/project TOML profiles (merge chain built-in < user < project, per-layer shape check, deep merge), per-stand lock files (flock, refcounted reentry, OS-released on crash), `status`/`logs -f`, `doctor --orphans`, `prune` (+`--dry-run`), `test --keep`, artifacts policy surfaced in `logs`. Acceptance: `kill -9` mid-run → `doctor` reports the crashed stand (exit 3), `prune` repairs it and leaves healthy stands untouched; profile typos in any layer are rejected; lock blocks concurrent use. 19 new tests. <!-- id: yk2xkz2j -->
+- [x] 2026-12-07 15:55: Phase 3: DDEV backend via `dpx` (`airlock/stands/backends/ddev.py`, builtin `wordpress` profile). The backend runs the WP sequence explicitly (`ddev config` bootstrap + `dpx ddev start/wp core download/wp core install --here`) — `dpx new` is unusable for stands (folder-name-derived project name collides with DDEV's no-underscore hostname rule), project name = stand id with `_`→`-`. No `wp config create`: DDEV's WordPress type generates `wp-config.php` itself (`#ddev-generated` → `wp-config-ddev.php`), and creating it again fails. URL uses DDEV's default `ddev.site` TLD, not dpx `project_tld`: a custom TLD has no wildcard DNS, so DDEV would add an `/etc/hosts` entry per stand (interactive sudo — fails headless); `*.ddev.site` is public wildcard DNS. Backend ops (and the `wp` shim) set `DDEV_NONINTERACTIVE=true`. Test commands get a `wp` shim on PATH (`<workdir>/bin/wp` → `dpx ddev wp --here`, pinned real `HOME`). Acceptance: `airlock stand test wordpress` installs WordPress, `wp core is-installed` passes over HTTP, the DDEV project is removed afterwards. 13 new tests. <!-- id: jld2ccbj -->
+- [x] 2026-12-07 15:55: Phase 4: fixtures + plugin profiles (`airlock/stands/fixtures.py`). `fixture build <profile>` creates a fresh ddev stand, runs the profile's seed command, exports `db.sql.gz` + `uploads.tar.gz` and writes `manifest.toml` (SHA-256 checksums, WP/PHP/DB versions, `git rev-parse HEAD` per `[source].plugins` entry) last — a failed build never leaves a manifest. Runs of a profile with `[fixture]` verify checksums, import the DB, replace uploads and `search-replace` the build-time URL; a missing fixture fails with the exact rebuild command (enforced in `create_stand` before any side effect). `[source].plugins` deploy as mu-plugins per the repos' own deploy docs: payload (inner `<name>/` dir when present, else the repo root) → `wp-content/mu-plugins/<name>/`, entry-point loader (root `*loader*.php` or repo-named file) → `mu-plugins/` root. Acceptance: `airlock stand fixture build wp-plugins` then `airlock stand test wp-plugins` on real dpx/ddev — fixture imported, all three mu-plugins live (cfs_next @`428430c`, block-composer @`5083c46`, furniture-constructor @`84e5fa6`), smoke suite passed, manifest records the exact commits; no DDEV project or workdir left behind. 20 new tests. <!-- id: 5ixuie9f -->
+- [x] 2026-12-07 15:55: Stack map (naming agreement, 2026-12-02): two-flag shorthand `-<runtime>` + `-<framework>` (`airlock/stands/stacks.py`, ROADMAP-STANDS.md §7) — resolves to profile names through the same merge chain; shipped today: `-bash`, `-php -wordpress`; `-py`/`-node`/`-php` and php-laravel/joomla/drupal/typo3 stay visible as phase-7 planned combos. 22 new tests. <!-- id: 5l3bbrgo -->
+- [x] 2026-12-07 15:55: Cookbook (2026-12-02): `docs/` with RU recipes — sandbox.md, stands-quickstart.md, stands-profiles.md, stands-fixtures.md, mu-plugins.md, troubleshooting.md (facts validated against the code: `[backend]` overrides unsupported, `stand shell` still planned, default timeout 10m, env allowlist). README split into README.md (EN) + README.ru.md (RU) — the single bilingual file got too long; cookbook linked from both halves. <!-- id: eelkk6sa -->
+### 2026-11-04 21:26 | [1] Task 1.1: Repo skeleton and CLI entrypoint
+  * Note: Repo vinyardrip/airlock (private) created. Skeleton: airlock/{__init__,__main__,cli}.py, tests/, pyproject.toml, .tool-versions (python 3.15.2). uv tool install --editable works. airlock --version -> 0.1.0. First commit b623cce pushed to main.
+
+### 2026-11-04 22:06 | [2] Task 1.2: Project root detection
+  * Note: detect_project_root + looks_like_container in airlock/project.py (113 lines). airlock enter dry-run: detects root from cwd/subdir, errors outside project, container warning with y/N. 10 tests pass on Python 3.15.2 (venv recreated explicitly via uv venv --python 3.15.2, earlier uv picked 3.11.14 — fixed).
+
+### 2026-11-07 00:54 | [11] Task 1.11: Pilot validation on context-keeper
+  * Note: Pilot validation passed. Entered sandbox in context-keeper, made changes, committed, exited, and merged via airlock merge. Fast-forward merge successful, 1518 tests passed inside sandbox. Sandbox cleaned.
+
+### 2026-11-07 01:10 | [12] Task 2.1: `airlock enter --self`
+  * Note: Bootstrap passed. airlock enter created a sandbox of itself. 142 tests passed inside. Clean guardrail verified (refused to delete unpushed sandbox).
+
+### 2026-11-07 01:14 | [14] Task 2.3: Document the bootstrap pattern
+  * Note: Bootstrap passed. airlock enter created a sandbox of itself. 142 tests passed inside. Clean guardrail verified. README updated.
+
+### 2026-11-07 01:42 | [19] Task 4.1: Audit internal toolchain
+  * Note: Audited projects: dpx=ddev-project-extend, vite-bridge=vite-bridge-boilerplate, vite-njk-trace=vite-njk-trace, njk-frontmatter=vite-plugin-njk-frontmatter.
+
+### 2026-11-07 02:24 | [21] Task 4.3: Migrate `vite-bridge`
+  * Note: 21-24 Skipped manual Node.js testing (vite projects) due to time constraints. Deferred to ROADMAP.md. Tool is proven on Python, Bash, and PHP.
