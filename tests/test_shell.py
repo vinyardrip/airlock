@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import os
+import pty
+import select
 import shutil
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -226,6 +230,62 @@ def test_segment_updates_sha_marker_and_base_ahead(tmp_path, monkeypatch):
     assert f"{new_sha} base+1 %k%f%b" in out
 
 
+def _run_zsh_pty(
+    script: str,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float = 10.0,
+) -> str:
+    """Run interactive ``zsh`` under a pty, feed it ``script`` and return
+    the combined output.
+
+    Interactive zsh drives zle, which talks to the controlling terminal
+    rather than to stdin; piping a file into ``subprocess.run(..., stdin=...)``
+    leaks to the parent's tty and the child never sees the script. A pty
+    gives the child a real terminal, which is what zle expects.
+    """
+    pid, master = pty.fork()
+    if pid == 0:  # pragma: no cover - child
+        try:
+            os.chdir(cwd)
+            os.execvpe(ZSH, [ZSH, "-i"], env)
+        finally:
+            os._exit(127)
+
+    out = bytearray()
+    try:
+        os.write(master, script.encode("utf-8"))
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError(
+                    f"zsh did not exit within {timeout}s; output so far:\n"
+                    + out.decode("utf-8", "replace")
+                )
+            readable, _, _ = select.select([master], [], [], remaining)
+            if not readable:
+                continue
+            try:
+                chunk = os.read(master, 65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out.extend(chunk)
+    finally:
+        try:
+            os.close(master)
+        except OSError:
+            pass
+        wpid, _ = os.waitpid(pid, os.WNOHANG)
+        if wpid == 0:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
+
+    return out.decode("utf-8", "replace")
+
+
 @_zsh_required()
 def test_nested_zsh_shows_exactly_one_segment(tmp_path):
     main = _make_repo(tmp_path / "main")
@@ -254,15 +314,7 @@ def test_nested_zsh_shows_exactly_one_segment(tmp_path):
         }
     )
 
-    proc = subprocess.run(
-        [ZSH, "-i"],
-        cwd=sandbox,
-        env=env,
-        stdin=nested.open(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    line = next(line for line in proc.stdout.splitlines() if "NESTED:" in line)
+    output = _run_zsh_pty(nested.read_text(encoding="utf-8"), sandbox, env)
+    line = next(line for line in output.splitlines() if line.startswith("NESTED:"))
     assert "sb:20261118_131233 v1.0.0" in line
     assert line.count("%K{196}") == 1
