@@ -49,6 +49,14 @@ manifest = "fixtures/wordpress/manifest.toml"
 # При импорте фикстуры пропускается — сид уже запечён в снапшот.
 command = ["wp", "eval-file", "seed.php"]
 
+[artifacts]
+# Пути внутри рабочего каталога стенда, которые копируются в реестр
+# артефактов по политике keep_artifacts. Для отчётов, которые инструмент
+# пишет в фиксированное место (например, Playwright).
+paths = ["playwright-report", "test-results"]
+# Дамп базы при провале (только ddev): "always" | "on-failure" | "never".
+dump_db = "on-failure"
+
 [test]
 command = ["wp", "eval-file", "smoke.php"]  # обязательна
 env = { WP_DEBUG = "1" }                    # значения — строки, кавычуйте
@@ -66,7 +74,13 @@ env_passthrough = ["MY_TOKEN"]              # секреты — только о
 | `AIRLOCK_STAND_BACKEND` | `local` / `ddev` |
 | `AIRLOCK_STAND_DIR` | рабочий каталог стенда |
 | `AIRLOCK_STAND_URL` | URL стенда (когда есть) |
-| `AIRLOCK_STAND_ARTIFACTS` | каталог артефактов |
+| `AIRLOCK_STAND_ARTIFACTS` | staging-каталог артефактов в рабочем каталоге стенда |
+
+`AIRLOCK_STAND_ARTIFACTS` — это staging: после прогона lifecycle копирует его
+содержимое в `~/.local/share/airlock/stands/<id>/artifacts/` по политике
+`keep_artifacts`. При `on-failure` артефакты успешного прогона исчезают вместе
+с рабочим каталогом. Дополнительные пути вне staging перечисляются в
+`[artifacts].paths`. Подробный e2e-рецепт — [stands-e2e.md](stands-e2e.md).
 
 Для ddev-профиля бэкенд кладёт в `PATH` стенд-локальный `bin/`: команды `wp` и
 `ddev` работают напрямую (обе идут через `dpx`). Playwright и прочий
@@ -99,6 +113,9 @@ backend = "ddev"
 timeout = "15m"
 keep_artifacts = "on-failure"
 
+[artifacts]
+dump_db = "on-failure"
+
 [test]
 command = ["wp", "core", "is-installed"]
 ```
@@ -121,6 +138,9 @@ plugins = [
 
 [fixture]   # пусто = пути по умолчанию
 
+[artifacts]
+dump_db = "on-failure"
+
 [seed]
 command = ["wp", "eval-file", "seed.php"]
 
@@ -134,4 +154,6 @@ command = ["wp", "eval-file", "smoke.php"]
 - `[test].command` обязательна и не пуста; `test.env` — только строковые
   значения (числа и булевы — ошибка, кавычуйте).
 - Секреты — через `test.env_passthrough`; в `stand.json` они не пишутся.
+- `[artifacts].paths` — только относительные пути внутри стенда (без `..` и
+  ведущего `/`); `dump_db` требует бэкенда `ddev`.
 - `[backend]`-секция с переопределениями пока не поддерживается.

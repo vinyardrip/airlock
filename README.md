@@ -223,8 +223,8 @@ newest-first order and adds a `Created` column (`2026-11-19 04:21`).
 | `airlock check` | Compare pinned tool versions with `mise latest`; flags outdated pins and tools used by the project but not pinned. |
 | `airlock update <tool>` | Inside a sandbox only: bump a pinned tool to `mise latest`, run `mise install`, run the project's tests. |
 | `airlock migrate versions` | Convert a simple `.tool-versions` into `mise.toml` (strict scope; try `--dry-run` first). |
-| `airlock stand test <profile>` | Ephemeral runtime for integration/e2e tests: create → run → destroy; returns the test command's exit code. |
-| `airlock stand up/run/down` | The same lifecycle by hand: create a stand, run tests on it repeatedly, destroy it. |
+| `airlock stand test <profile> [--json] [--ci]` | Ephemeral runtime for integration/e2e tests: create → run → destroy; returns the test command's exit code. `--ci` implies `--json` and sets `CI=1`. |
+| `airlock stand up/run/down` | The same lifecycle by hand: create a stand, run tests on it repeatedly, destroy it. `down --force` kills a stuck DDEV project. |
 | `airlock stand status/logs <id>` | One stand's full state (lock, artifacts, last error) / its run log (`-f` follows a live run). |
 | `airlock stand doctor [--orphans]` | Backend tools + registry consistency; `--orphans` also scans the work root. |
 | `airlock stand prune [--dry-run]` | Repair crashed stands, delete corrupt records and leftover/unrecorded work directories. |
@@ -235,7 +235,8 @@ A sandbox isolates **code**; a *stand* isolates **runtime** — a disposable
 environment for integration/e2e tests, so tests never touch a working
 WordPress/database/uploads. A stand is created for one run and destroyed
 afterwards. Design and phased roadmap: [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
-Recipes (in Russian): [docs/stands-quickstart.md](docs/stands-quickstart.md).
+Recipes (in Russian): [docs/stands-quickstart.md](docs/stands-quickstart.md);
+Playwright e2e and artifacts: [docs/stands-e2e.md](docs/stands-e2e.md).
 
 ```text
 airlock stand test bash        # smoke check: create → echo ok → destroy
@@ -243,11 +244,14 @@ airlock stand test -php -wordpress # stack shorthand: resolves to the `wordpress
 airlock stand test ./my.toml   # your profile: backend, source, seed, test command
 airlock stand test wordpress   # real DDEV WordPress: install → wp core is-installed → destroy
 airlock stand test my.toml --keep   # keep the stand after the run for debugging
+airlock stand test my.toml --json   # one JSON object: exit code, log, artifacts, state
+airlock stand test my.toml --ci     # CI mode: JSON + CI=1 for the test command
 airlock stand up ./my.toml     # keep the stand for interactive debugging
 airlock stand run <id>         # re-run tests on it
 airlock stand status <id>      # state, lock, artifacts, last error
 airlock stand logs <id> [-f]   # print (or follow) the run log
 airlock stand down <id>        # destroy
+airlock stand down <id> --force # kill a stuck backend, then remove it
 airlock stand doctor --orphans # tools + registry consistency + work-root scan
 airlock stand prune            # repair crashed stands, clean stale leftovers
 ```
@@ -264,9 +268,23 @@ excludes concurrent operations; a run killed mid-flight (e.g. `kill -9`)
 leaves the stand detectable by `stand doctor` and repairable by
 `stand prune`. Failing runs keep their log under
 `~/.local/share/airlock/stands/<id>/artifacts/` (the `keep_artifacts`
-policy controls this); records outlive the working directory so
+policy controls this). The test command writes artifacts to the staging
+directory in `AIRLOCK_STAND_ARTIFACTS`; `[artifacts].paths` adds workdir
+paths such as `playwright-report` and `test-results`, and
+`[artifacts].dump_db = "on-failure"` preserves a SQL dump for DDEV profiles.
+Records outlive the working directory so
 `stand list`/`stand doctor` can explain what happened. Exit codes: 0 ok,
 test command's own code on failure, 2 usage/config, 3 environment/backend.
+
+`stand test --json` prints one machine-readable summary object;
+`--ci` implies it, sets `CI=1` for the test command and never prompts.
+Stand ids are unique and the DDEV backend derives a unique project name and
+hostname per stand, so parallel runs do not collide. Creation is refused
+when the work-root filesystem has less than `AIRLOCK_STAND_MIN_FREE_GB`
+(default 1 GiB; `0` disables the guard); `stand doctor` reports the same
+check. A genuinely stuck DDEV project can be removed with
+`stand down <id> --force`, which falls back to removing only the containers
+and volumes labeled with that stand's DDEV project name.
 
 Stack flags are shorthand over profile names: one runtime flag
 (`-bash`, `-py`, `-php`, `-node`) plus at most one framework flag

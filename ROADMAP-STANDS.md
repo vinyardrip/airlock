@@ -2,10 +2,11 @@
 
 **English** | [Русский](ROADMAP-STANDS.ru.md)
 
-Status: draft, not scheduled. This document describes a possible second
-primitive for `airlock` — disposable runtime stands for tests — and an
-approximate implementation plan. It is intentionally separate from
-[ROADMAP.md](ROADMAP.md), which tracks the existing sandbox backlog.
+Status: Phases 0–6 implemented and covered by tests (2026-12-07);
+Phase 7 pending. This document describes the second primitive for `airlock`
+— disposable runtime stands for tests — and its implementation plan. It is
+intentionally separate from [ROADMAP.md](ROADMAP.md), which tracks the
+existing sandbox backlog.
 
 ## 1. Why
 

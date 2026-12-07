@@ -34,7 +34,8 @@ airlock stand test wp-plugins --keep  # оставить стенд после �
 ```
 
 Схема профиля и слои слияния — [stands-profiles.md](stands-profiles.md); фикстуры —
-[stands-fixtures.md](stands-fixtures.md); deploy mu-плагинов — [mu-plugins.md](mu-plugins.md).
+[stands-fixtures.md](stands-fixtures.md); Playwright/e2e — [stands-e2e.md](stands-e2e.md);
+deploy mu-плагинов — [mu-plugins.md](mu-plugins.md).
 
 ## Отладка упавшего прогона
 

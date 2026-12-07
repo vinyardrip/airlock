@@ -243,6 +243,7 @@ airlock merge                  # просмотр diff, подтверждени
 WordPress/базу/uploads. Стенд создаётся под прогон и уничтожается после.
 Дизайн и поэтапный план: [ROADMAP-STANDS.ru.md](ROADMAP-STANDS.ru.md).
 Рецепты: [docs/stands-quickstart.md](docs/stands-quickstart.md).
+Playwright/e2e и артефакты: [docs/stands-e2e.md](docs/stands-e2e.md).
 
 ```text
 airlock stand test bash        # дым: создать → echo ok → уничтожить
@@ -250,11 +251,14 @@ airlock stand test -php -wordpress # stack-сокращение: резолви�
 airlock stand test ./my.toml   # свой профиль: бэкенд, source, seed, тест-команда
 airlock stand test wordpress   # настоящий DDEV WordPress: установка → wp core is-installed → уничтожение
 airlock stand test my.toml --keep   # оставить стенд после прогона для отладки
+airlock stand test my.toml --json   # один JSON-объект: код выхода, лог, артефакты
+airlock stand test my.toml --ci     # CI-режим: JSON + CI=1 для тест-команды
 airlock stand up ./my.toml     # оставить стенд для интерактивной отладки
 airlock stand run <id>         # прогнать тесты ещё раз
 airlock stand status <id>      # состояние, блокировка, артефакты, последняя ошибка
 airlock stand logs <id> [-f]   # показать (или следить за) лог прогона
 airlock stand down <id>        # уничтожить
+airlock stand down <id> --force # добить зависший бэкенд и удалить стенд
 airlock stand doctor --orphans # инструменты + целостность реестра + скан work-root
 airlock stand prune            # починить упавшие стенды, убрать мусор
 ```
@@ -269,12 +273,26 @@ airlock stand prune            # починить упавшие стенды, �
 `HOME`, переменные `AIRLOCK_STAND_*`) и таймаутом на прогон. Lock-файл на
 стенд исключает конкурентную работу; прогон, убитый на середине (например,
 `kill -9`), оставляет стенд, который находит `stand doctor` и чинит
-`stand prune`. Упавшие прогоны сохраняют лог в
+`stand prune`. Упавшие и требующие отладки прогоны сохраняют артефакты в
 `~/.local/share/airlock/stands/<id>/artifacts/` (управляется политикой
-`keep_artifacts`); записи реестра переживают рабочий каталог, чтобы
-`stand list`/`stand doctor` могли объяснить, что произошло. Коды выхода:
+`keep_artifacts`). Тест-команда пишет артефакты в staging-каталог
+`AIRLOCK_STAND_ARTIFACTS`; `[artifacts].paths` добавляет пути рабочего
+каталога вроде `playwright-report` и `test-results`, а
+`[artifacts].dump_db = "on-failure"` сохраняет дамп базы для DDEV-профилей.
+Записи реестра переживают рабочий каталог, чтобы `stand list`/`stand doctor`
+могли объяснить, что произошло. Коды выхода:
 0 — успех, код тест-команды — при падении, 2 — ошибка
 использования/конфигурации, 3 — окружение/бэкенд.
+
+`stand test --json` печатает один machine-readable объект; `--ci` включает
+его, выставляет `CI=1` для тест-команды и никогда не ждёт ввода. Id стендов
+уникальны, а DDEV-бэкенд выводит уникальные имя проекта и hostname для
+каждого стенда, поэтому параллельные прогоны не конфликтуют. Создание
+отклоняется, если на файловой системе work-root меньше
+`AIRLOCK_STAND_MIN_FREE_GB` свободного места (по умолчанию 1 GiB; `0`
+отключает проверку); `stand doctor` показывает ту же проверку. По-настоящему
+зависший DDEV-проект снимается командой `stand down <id> --force`: fallback
+удаляет только контейнеры и volumes с label этого DDEV-проекта.
 
 Флаги стеков — shorthand поверх имён профилей: один флаг рантайма
 (`-bash`, `-py`, `-php`, `-node`) плюс не более одного фреймворк-флага
