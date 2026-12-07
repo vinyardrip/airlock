@@ -42,7 +42,7 @@ git pull
 Текущая версия:
 
 ```text
-airlock --version       # например: airlock 1.2.0
+airlock --version       # например: airlock 1.1.0
 git log -1              # последний коммит, попавший в репозиторий
 ```
 

@@ -43,7 +43,7 @@ immediately — no reinstall step. One exception: if the update changed
 To see which version you are on:
 
 ```text
-airlock --version       # e.g. airlock 1.2.0
+airlock --version       # e.g. airlock 1.1.0
 git log -1              # the last commit pulled into the repo
 ```
 

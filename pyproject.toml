@@ -1,6 +1,6 @@
 [project]
 name = "airlock"
-version = "1.2.0"
+dynamic = ["version"]
 description = "Dev-sandbox isolation for internal tools"
 requires-python = ">=3.11"
 dependencies = []
@@ -17,3 +17,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["airlock"]
+
+[tool.hatch.version]
+path = "airlock/__init__.py"
