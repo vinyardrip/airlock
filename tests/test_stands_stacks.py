@@ -26,17 +26,24 @@ from tests.test_stands_cli import _run_cli, fake_paths  # noqa: F401 (fixture re
 
 def test_bare_runtime_maps_to_its_profile():
     assert resolve_stack("bash", None) == "bash"
+    assert resolve_stack("py", None) == "python"
+    assert resolve_stack("node", None) == "node"
 
 
 def test_runtime_plus_framework_maps_to_profile():
     assert resolve_stack("php", "wordpress") == "wordpress"
 
 
-def test_runtime_alias_py_is_python():
-    # -py resolves to the python runtime; today that is a planned stack,
-    # and the pointing error names the resolved profile.
-    with pytest.raises(ProfileError, match=r"stack -py \(profile python\) is planned"):
-        resolve_stack("py", None)
+def test_node_and_python_builtins_are_shipped(tmp_path, monkeypatch):
+    from airlock.stands.profiles import resolve_profile
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    node = resolve_profile("node")
+    python = resolve_profile("python")
+    assert node.backend == python.backend == "local"
+    assert node.test_command[:2] == ("node", "-e")
+    assert python.test_command[:2] == ("python3", "-c")
 
 
 @pytest.mark.parametrize(
@@ -47,7 +54,6 @@ def test_runtime_alias_py_is_python():
         ("php", "magento", "unknown framework -magento"),
         ("bash", "wordpress", "does not pair with -bash"),
         ("php", None, "planned for phase 7"),
-        ("node", None, "planned for phase 7"),
         ("php", "laravel", r"stack -php -laravel \(profile php-laravel\) is planned"),
     ],
 )
@@ -69,9 +75,12 @@ def test_every_stack_has_a_unique_flags_pair():
 
 def test_stack_help_lists_all_combos():
     text = stack_help()
-    for needle in ("-bash", "-py", "-php", "-node", "-php -wordpress", "-> wordpress"):
+    for needle in ("-bash", "-py", "-php", "-node", "-php -wordpress", "-> wordpress",
+                   "-> python", "-> node"):
         assert needle in text
     assert "(planned, phase 7)" in text
+    assert "-> python (planned" not in text
+    assert "-> node (planned" not in text
 
 
 def test_stand_epilog_contains_the_stack_table():

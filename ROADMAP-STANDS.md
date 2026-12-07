@@ -2,11 +2,12 @@
 
 **English** | [Русский](ROADMAP-STANDS.ru.md)
 
-Status: Phases 0–6 implemented and covered by tests (2026-12-07);
-Phase 7 pending. This document describes the second primitive for `airlock`
-— disposable runtime stands for tests — and its implementation plan. It is
-intentionally separate from [ROADMAP.md](ROADMAP.md), which tracks the
-existing sandbox backlog.
+Status: Phases 0–6 implemented and covered by tests (2026-12-07); Phase 7
+in progress (Node/Python smoke profiles shipped, framework stacks pending).
+This document describes the second primitive for `airlock` — disposable
+runtime stands for tests — and its implementation plan. It is intentionally
+separate from [ROADMAP.md](ROADMAP.md), which tracks the existing sandbox
+backlog.
 
 ## 1. Why
 
@@ -205,8 +206,8 @@ a pointing error (§11):
 
 ```text
 -bash           -> bash          (local backend)
--py             -> python        (planned, phase 7)
--node           -> node          (planned, phase 7)
+-py             -> python        (local backend)
+-node           -> node          (local backend)
 -php            -> php           (planned, phase 7)
 -php -wordpress -> wordpress
 -php -laravel   -> php-laravel   (planned, phase 7)

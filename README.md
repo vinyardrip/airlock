@@ -256,7 +256,8 @@ airlock stand doctor --orphans # tools + registry consistency + work-root scan
 airlock stand prune            # repair crashed stands, clean stale leftovers
 ```
 
-Profiles are TOML with a merge chain: built-in (`bash`, `wordpress`) < user
+Profiles are TOML with a merge chain: built-in (`bash`, `node`, `python`,
+`wordpress`) < user
 (`~/.config/airlock/stands/<name>.toml`) < project
 (`<project>/.airlock/stands/<name>.toml`) — tables merge recursively,
 scalars replace, and a typo in any layer is an error. Sources are copied

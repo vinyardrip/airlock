@@ -1,0 +1,10 @@
+# Built-in smoke profile for the local Node.js toolchain (Phase 7).
+# Project profiles override it through the usual merge chain to add
+# `[source]`, `[seed]` and the real `[test].command`.
+[stand]
+backend = "local"
+timeout = "2m"
+keep_artifacts = "on-failure"
+
+[test]
+command = ["node", "-e", "console.log(process.version)"]

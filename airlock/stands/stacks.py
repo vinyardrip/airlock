@@ -37,8 +37,8 @@ class Stack:
 
 STACKS: tuple[Stack, ...] = (
     Stack("bash", None, "bash", None),
-    Stack("python", None, "python", 7),
-    Stack("node", None, "node", 7),
+    Stack("python", None, "python", None),
+    Stack("node", None, "node", None),
     Stack("php", None, "php", 7),
     Stack("php", "wordpress", "wordpress", None),
     Stack("php", "laravel", "php-laravel", 7),

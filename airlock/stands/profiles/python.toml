@@ -1,0 +1,10 @@
+# Built-in smoke profile for the local Python toolchain (Phase 7).
+# Project profiles override it through the usual merge chain to add
+# `[source]`, `[seed]` and the real `[test].command`.
+[stand]
+backend = "local"
+timeout = "2m"
+keep_artifacts = "on-failure"
+
+[test]
+command = ["python3", "-c", "import sys; print(sys.version.split()[0])"]

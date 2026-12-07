@@ -94,9 +94,11 @@ host-side инструмент — на хосте, к WordPress — по `AIRLO
 
 ```text
 -bash                               → bash
+-py                                 → python
+-node                               → node
 -php -wordpress                     → wordpress
--py, -node, -php                    → python, node, php   (фаза 7, пока отклоняются)
--php -laravel/-joomla/-drupal/-typo3 → php-*              (фаза 7, пока отклоняются)
+-php                                → php                 (фаза 7, пока отклоняется)
+-php -laravel/-joomla/-drupal/-typo3 → php-*               (фаза 7, пока отклоняются)
 ```
 
 Незадеплоенные комбинации видны в `airlock stand --help`, но отклоняются с
