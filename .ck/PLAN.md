@@ -174,7 +174,7 @@
 - Records written atomically (tmp + `os.replace`) and *before* the backend starts.
 
 - [ ] Phase 5: Playwright e2e + artifacts; Phase 6: `--ci`/`--json`, parallel stands; Phase 7: node/python built-ins, more stacks. <!-- id: en2mgg1k -->
-  > Phase 5 (Playwright artifacts, failure DB dump) and Phase 6 (--ci/--json, disk guard, force cleanup, parallel local-backend coverage) implemented 2026-12-07. Remaining: Phase 7 — built-in node/python profiles and more stacks; real two-DDEV-project acceptance run still manual.
+  > Phase 5 (Playwright artifacts, failure DB dump) and Phase 6 (--ci/--json, disk guard, force cleanup, parallel local-backend coverage) implemented 2026-12-07. Phase 7 partly done: built-in node/python smoke profiles and -node/-py stack flags shipped. Remaining: php standalone plus php-laravel/joomla/drupal/typo3 stacks; real two-DDEV-project acceptance run still manual.
 
 **Deviation from the roadmap doc:** the record also stores `profile_source` (the TOML file a profile came from) so `stand run <id>` can re-resolve file-based profiles; the doc lists only the profile name.
 
