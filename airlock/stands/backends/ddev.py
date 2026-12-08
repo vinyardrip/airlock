@@ -81,6 +81,7 @@ class DdevBackend(LocalBackend):
             "ddev-config",
         )
         self._dpx_ddev(["start"], "ddev-start")
+        self._assert_workdir_writable()
         self._dpx_ddev(["wp", "core", "download"], "wp-core-download")
         # WordPress must be installed BEFORE mu-plugins are deployed: `wp
         # core install` boots WP with mu-plugins loaded, and plugins that
@@ -248,6 +249,29 @@ class DdevBackend(LocalBackend):
         dump.unlink(missing_ok=True)
 
     # --- internals -----------------------------------------------------------
+
+    def _assert_workdir_writable(self) -> None:
+        """Fail fast when the container cannot write to the bind-mounted workdir.
+
+        DDEV runs WordPress as the invoking user inside the web container.
+        Some Docker setups show the work root to the container with another
+        owner (rootless daemons, daemons in a different mount namespace), and
+        then every `wp` write fails late with a generic "not writable" error.
+        Checking right after `start` keeps the diagnosis and the remedy next
+        to the failure.
+        """
+        result = self._execute(
+            self._dpx_cmd(["exec", "sh", "-c", "test -w ."]), "ddev-write-check"
+        )
+        if result.exit_code == 0 and not result.timed_out:
+            return
+        raise BackendError(
+            f"the DDEV container cannot write to the stand workdir {self.workdir}; "
+            "the Docker daemon may see the stand work root with a different owner. "
+            "Use a work root under your home directory, for example "
+            "AIRLOCK_STAND_ROOT=$HOME/.cache/airlock/stands (the default). "
+            f"(log: {self._log_path('ddev-write-check')})"
+        )
 
     def _dpx_cmd(self, ddev_args: list[str]) -> list[str]:
         return ["dpx", "ddev", *ddev_args, "--here"]

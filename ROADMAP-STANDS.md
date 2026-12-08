@@ -137,7 +137,7 @@ airlock/
 | --- | --- |
 | `~/.config/airlock/stands/<name>.toml` | User-level profiles. |
 | `<project>/.airlock/stands/<name>.toml` | Project-level profiles; override user profiles. |
-| `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}/<id>/` | Ephemeral workdir (DDEV project, copied sources). |
+| `${AIRLOCK_STAND_ROOT:-~/.cache/airlock/stands}/<id>/` | Ephemeral workdir (DDEV project, copied sources); under the home directory so Docker bind mounts keep the invoking user's ownership. |
 | `~/.local/share/airlock/stands/<id>/stand.json` | Instance metadata and state. |
 | `~/.local/share/airlock/stands/<id>/artifacts/` | Preserved logs, screenshots, traces, failure dumps. |
 | `~/.local/share/airlock/fixtures/<profile>/` | Fixture archives and manifest. |

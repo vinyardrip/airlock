@@ -138,7 +138,7 @@ airlock/
 | --- | --- |
 | `~/.config/airlock/stands/<name>.toml` | Пользовательские профили. |
 | `<project>/.airlock/stands/<name>.toml` | Профили проекта; переопределяют пользовательские. |
-| `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}/<id>/` | Одноразовый рабочий каталог (DDEV-проект, скопированные исходники). |
+| `${AIRLOCK_STAND_ROOT:-~/.cache/airlock/stands}/<id>/` | Одноразовый рабочий каталог (DDEV-проект, скопированные исходники); под домашним каталогом, чтобы bind-монтирование Docker сохраняло владельца — пользователя, запустившего команду. |
 | `~/.local/share/airlock/stands/<id>/stand.json` | Метаданные и состояние экземпляра. |
 | `~/.local/share/airlock/stands/<id>/artifacts/` | Сохранённые логи, скриншоты, трейсы, дампы падений. |
 | `~/.local/share/airlock/fixtures/<profile>/` | Архивы фикстур и манифест. |

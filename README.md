@@ -262,7 +262,7 @@ Profiles are TOML with a merge chain: built-in (`bash`, `node`, `python`,
 (`<project>/.airlock/stands/<name>.toml`) — tables merge recursively,
 scalars replace, and a typo in any layer is an error. Sources are copied
 (never symlinked) into a working directory under
-`${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}`, the test command runs
+`${AIRLOCK_STAND_ROOT:-~/.cache/airlock/stands}`, the test command runs
 with an allowlisted environment (`PATH`, `TERM`, locale, stand-local `HOME`,
 `AIRLOCK_STAND_*` variables) and a per-run timeout. A per-stand lock file
 excludes concurrent operations; a run killed mid-flight (e.g. `kill -9`)

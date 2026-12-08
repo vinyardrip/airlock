@@ -67,6 +67,12 @@ case "$1" in
     fi
     printf '{"raw":{"name":"%s","primary_url":"https://%s.ddev.site","status":"running"}}\\n' "$name" "$name"
     ;;
+  exec)
+    if [[ -n "$DDEV_STUB_EXEC_FAIL" ]]; then
+      echo "container cannot write to the workdir" >&2
+      exit 1
+    fi
+    ;;
   wp)
     echo "HOME=$HOME" >> "$DDEV_STUB_LOG"
     if [[ "$2" == "db" && "$3" == "export" ]]; then
@@ -195,6 +201,18 @@ def test_prepare_runs_wordpress_sequence_and_sets_url(stub_log):
     record = read_record(instance.id)
     assert record.state is StandState.READY
     destroy_stand(instance.id)
+
+
+def test_unwritable_workdir_fails_before_wordpress_download(stub_log, monkeypatch):
+    monkeypatch.setenv("DDEV_STUB_EXEC_FAIL", "1")
+
+    with pytest.raises(BackendError, match="cannot write to the stand workdir"):
+        create_stand(_ddev_profile(), stand_id="wp-readonly")
+
+    calls = "\n".join(_calls(stub_log))
+    assert "dpx ddev exec sh -c test -w . --here" in calls
+    assert "wp core download" not in calls
+    assert read_record("wp-readonly").state is StandState.FAILED
 
 
 def test_destroy_deletes_ddev_project(stub_log):

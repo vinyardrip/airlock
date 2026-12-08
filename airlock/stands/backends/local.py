@@ -3,7 +3,7 @@
 No Docker, no servers: `prepare` builds a clean tree — filtered copy of the
 profile's `source.path` when declared, plus `home/` (stand-local HOME) and
 `logs/` inside the working directory. The working directory itself lives
-under `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}/<id>/`, outside
+under `${AIRLOCK_STAND_ROOT:-~/.cache/airlock/stands}/<id>/`, outside
 any project tree.
 
 Copies, never symlinks: the test command must not be able to write back

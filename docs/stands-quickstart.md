@@ -63,12 +63,19 @@ airlock stand down <id>
 
 | Путь | Что там |
 | --- | --- |
-| `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}/<id>/` | Рабочий каталог стенда (DDEV-проект, копия исходников) |
+| `${AIRLOCK_STAND_ROOT:-~/.cache/airlock/stands}/<id>/` | Рабочий каталог стенда (DDEV-проект, копия исходников) |
 | `~/.local/share/airlock/stands/<id>/stand.json` | Запись реестра — переживает рабочий каталог |
 | `~/.local/share/airlock/stands/<id>/artifacts/` | Логи и артефакты |
 | `~/.local/share/airlock/fixtures/<профиль>/` | Фикстуры: db.sql.gz, uploads.tar.gz, manifest.toml |
 | `~/.config/airlock/stands/<name>.toml` | Пользовательские профили |
 | `<проект>/.airlock/stands/<name>.toml` | Проектные профили (перекрывают пользовательские) |
+
+Рабочий каталог по умолчанию лежит под домашним каталогом, потому что
+DDEV bind-монтирует его в контейнер: некоторые Docker-конфигурации видят
+пути в `/tmp` с другим владельцем, и тогда WordPress не может писать в
+`/var/www/html`. Если DDEV-стенд всё же не может писать в рабочий каталог,
+`airlock` падает сразу после `ddev start` с подсказкой про
+`AIRLOCK_STAND_ROOT`.
 
 ## Коды выхода
 

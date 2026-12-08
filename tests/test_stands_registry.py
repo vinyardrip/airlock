@@ -2,7 +2,7 @@
 per-stand locks and work-root scans.
 
 The fake-home fixture keeps everything under tmp_path; the real
-~/.local/share/airlock/stands and /tmp/opencode/airlock/stands are never
+~/.local/share/airlock/stands and the default work root are never
 touched.
 """
 
@@ -15,8 +15,8 @@ import pytest
 
 from airlock.stands.models import ProfileError, StandError, StandInstance, StandState
 from airlock.stands.registry import (
-    DEFAULT_WORK_ROOT,
     artifacts_dir,
+    default_work_root,
     format_age,
     format_stand_table,
     list_records,
@@ -63,9 +63,18 @@ def test_meta_root_under_fake_home(fake_home):
 
 def test_work_root_default_and_env_override(monkeypatch):
     monkeypatch.delenv("AIRLOCK_STAND_ROOT", raising=False)
-    assert work_root() == Path(DEFAULT_WORK_ROOT)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    assert work_root() == Path.home() / ".cache" / "airlock" / "stands"
+    monkeypatch.setenv("XDG_CACHE_HOME", "/var/cache/me")
+    assert work_root() == Path("/var/cache/me/airlock/stands")
     monkeypatch.setenv("AIRLOCK_STAND_ROOT", "/tmp/alt-stands")
     assert work_root() == Path("/tmp/alt-stands")
+
+
+def test_default_work_root_honours_home(monkeypatch):
+    monkeypatch.delenv("AIRLOCK_STAND_ROOT", raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    assert default_work_root().is_relative_to(Path.home())
 
 
 def test_artifacts_dir_created(fake_home):

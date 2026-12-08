@@ -7,8 +7,9 @@ Layout (ROADMAP-STANDS.md §5):
   can explain what happened to a run.
 - `~/.local/share/airlock/stands/<id>/artifacts/` — logs, screenshots,
   traces preserved after a run.
-- `${AIRLOCK_STAND_ROOT:-/tmp/opencode/airlock/stands}/<id>/` — the
-  disposable working directory (created/removed by the backend).
+- `${AIRLOCK_STAND_ROOT:-<XDG cache>/airlock/stands}/<id>/` — the
+  disposable working directory (created/removed by the backend). The
+  default is `~/.cache/airlock/stands` unless `XDG_CACHE_HOME` is set.
 
 All roots are injectable (`home` parameter, `AIRLOCK_STAND_ROOT` env) so
 tests never touch real user state. Records are written atomically
@@ -38,6 +39,7 @@ from airlock.stands.profiles import validate_profile_name
 
 __all__ = [
     "meta_root",
+    "default_work_root",
     "work_root",
     "record_path",
     "artifacts_dir",
@@ -56,8 +58,6 @@ __all__ = [
     "free_disk_bytes",
     "ensure_disk_space",
 ]
-
-DEFAULT_WORK_ROOT = "/tmp/opencode/airlock/stands"
 
 # Phase 6 disk guard: refuse to create a stand below this much free space.
 # Overridable with AIRLOCK_STAND_MIN_FREE_GB (0 disables the guard).
@@ -109,9 +109,24 @@ def meta_root(home: Path | None = None) -> Path:
     return root
 
 
+def default_work_root() -> Path:
+    """Return the default work root: `<XDG cache>/airlock/stands`.
+
+    It lives under the user's home on purpose. The DDEV backend bind-mounts
+    the workdir into containers, and some Docker setups (rootless daemons,
+    daemons running in another mount namespace) do not see a `/tmp` path
+    with the invoking user's ownership — the container then cannot write
+    into `/var/www/html`. A home-based path is mapped consistently and is
+    still disposable; set `AIRLOCK_STAND_ROOT` to override it.
+    """
+    cache = os.environ.get("XDG_CACHE_HOME")
+    base = Path(cache) if cache else Path.home() / ".cache"
+    return base / "airlock" / "stands"
+
+
 def work_root() -> Path:
     """Return the disposable working-directory root (no mkdir here)."""
-    return Path(os.environ.get("AIRLOCK_STAND_ROOT") or DEFAULT_WORK_ROOT)
+    return Path(os.environ.get("AIRLOCK_STAND_ROOT") or default_work_root())
 
 
 def record_dir(stand_id: str, home: Path | None = None) -> Path:
