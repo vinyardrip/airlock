@@ -15,8 +15,8 @@ CLI-флаги и stack-флаги > проектный профиль > пол�
 
 Таблицы сливаются рекурсивно, скаляры и списки заменяются целиком. Опечатка в
 ключе любого слоя — ошибка загрузки, а не молчаливое игнорирование. Секция
-`[backend]` с переопределениями бэкенда пока не поддерживается (ошибка
-загрузки).
+`[backend]` принимает только поддержанные бэкендом переопределения — сейчас
+это `[backend.ddev]` с `php`.
 
 ## Схема
 
@@ -37,11 +37,18 @@ plugins = [
   "~/projects/work/plugins/mu-plugins/block-composer",
 ]
 
+[backend.ddev]
+# Версия PHP для `ddev config --php-version` (major.minor).
+# Не задана — дефолт DDEV. Задавайте явно, если код требует свежий PHP:
+# дефолт DDEV может быть старше (на этой машине — 8.4).
+php = "8.5"
+
 [fixture]
 # Пустая секция = пути по умолчанию: ~/.local/share/airlock/fixtures/<имя>/
 db = "fixtures/wordpress/db.sql.gz"
 uploads = "fixtures/wordpress/uploads.tar.gz"
 manifest = "fixtures/wordpress/manifest.toml"
+plugins = "fixtures/wordpress/plugins.tar.gz"
 # Подробно — fixtures.md
 
 [seed]
@@ -123,11 +130,15 @@ command = ["wp", "core", "is-installed"]
 ```
 
 Рабочий пользовательский `~/.config/airlock/stands/wp-plugins.toml`
-(WordPress + три mu-плагина + фикстура):
+(WordPress + WooCommerce + три mu-плагина + фикстура):
 
 ```toml
 [stand]
 backend = "ddev"
+
+[backend.ddev]
+# cfs_next, block-composer и furniture-constructor требуют PHP 8.5+
+php = "8.5"
 
 [source]
 # harness-скрипты копируются в корень стенда — доступны `wp eval-file` в контейнере
@@ -143,8 +154,10 @@ plugins = [
 [artifacts]
 dump_db = "on-failure"
 
+# WooCommerce ставится до seed: его код уходит в plugins.tar.gz, таблицы и
+# active_plugins — в дамп базы. При импорте seed не выполняется.
 [seed]
-command = ["wp", "eval-file", "seed.php"]
+command = ["bash", "-c", "wp plugin install woocommerce --activate && wp eval-file seed.php"]
 
 [test]
 command = ["wp", "eval-file", "smoke.php"]
@@ -153,9 +166,10 @@ command = ["wp", "eval-file", "smoke.php"]
 ## Правила валидации, о которых стоит помнить
 
 - `source.plugins` требует бэкенда `ddev` (local-профиль с плагинами — ошибка).
+- `[backend.ddev]` допустим только для бэкенда `ddev`; `php` — строка вида
+  `"8.5"` (major.minor, без patch).
 - `[test].command` обязательна и не пуста; `test.env` — только строковые
   значения (числа и булевы — ошибка, кавычуйте).
 - Секреты — через `test.env_passthrough`; в `stand.json` они не пишутся.
 - `[artifacts].paths` — только относительные пути внутри стенда (без `..` и
   ведущего `/`); `dump_db` требует бэкенда `ddev`.
-- `[backend]`-секция с переопределениями пока не поддерживается.

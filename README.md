@@ -313,16 +313,19 @@ cannot survive the not-yet-installed tables.
 
 Fixtures pin the seed data (ROADMAP-STANDS.md §8): `airlock stand fixture
 build <profile>` creates a fresh stand, runs the profile's seed command,
-exports the database and uploads (`db.sql.gz`, `uploads.tar.gz`) and writes
-a `manifest.toml` with SHA-256 checksums, WP/PHP/database versions and the
-exact plugin commit of every `[source].plugins` entry. Files land in
+exports the database and uploads (`db.sql.gz`, `uploads.tar.gz`), archives
+regular plugins (`plugins.tar.gz`, e.g. WooCommerce) and writes a
+`manifest.toml` with SHA-256 checksums, WP/PHP/database versions (plus
+WooCommerce's when installed) and the exact plugin commit of every
+`[source].plugins` entry. Files land in
 `~/.local/share/airlock/fixtures/<profile>/`; the manifest is written last,
 so a failed build never leaves one pointing at partial files. Every
 `stand test`/`stand up` of a profile with a `[fixture]` section verifies
-the checksums, imports the database, replaces uploads and rewrites the
-build-time URL (`wp search-replace --skip-columns=guid`). A missing fixture
-fails with the exact `fixture build` invocation instead of silently
-creating one. Two deviations from the roadmap sketch: uploads are
+the checksums, replaces regular plugins, imports the database, replaces
+uploads and rewrites the build-time URL (`wp search-replace
+--skip-columns=guid`). A missing fixture fails with the exact `fixture
+build` invocation instead of silently creating one. Two deviations from the
+roadmap sketch: uploads are
 `.tar.gz` (the standard library has no zstd), and when a fixture is
 imported the profile's `seed_command` is skipped — the seed ran once at
 build time and is baked into the snapshot. Fixture contents must be

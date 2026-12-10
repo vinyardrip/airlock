@@ -66,7 +66,7 @@ airlock stand down <id>
 | `${AIRLOCK_STAND_ROOT:-~/.cache/airlock/stands}/<id>/` | Рабочий каталог стенда (DDEV-проект, копия исходников) |
 | `~/.local/share/airlock/stands/<id>/stand.json` | Запись реестра — переживает рабочий каталог |
 | `~/.local/share/airlock/stands/<id>/artifacts/` | Логи и артефакты |
-| `~/.local/share/airlock/fixtures/<профиль>/` | Фикстуры: db.sql.gz, uploads.tar.gz, manifest.toml |
+| `~/.local/share/airlock/fixtures/<профиль>/` | Фикстуры: db.sql.gz, uploads.tar.gz, plugins.tar.gz, manifest.toml |
 | `~/.config/airlock/stands/<name>.toml` | Пользовательские профили |
 | `<проект>/.airlock/stands/<name>.toml` | Проектные профили (перекрывают пользовательские) |
 

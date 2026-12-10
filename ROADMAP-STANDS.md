@@ -227,7 +227,10 @@ keep_artifacts = "on-failure"
 
 [backend.ddev]
 cms = "wordpress"
-php = "8.2"
+# All three test plugins require PHP 8.5+, so the version is pinned
+# explicitly: DDEV's local default may be older (8.4 on this machine).
+# Only `php` is implemented so far; the rest is the target schema.
+php = "8.5"
 database = "mariadb:11.8"
 docroot = "web"
 wp_version = "latest"
@@ -244,6 +247,7 @@ theme = "~/.config/airlock/stands/wordpress/theme"
 [fixture]
 db = "fixtures/wordpress/db.sql.gz"
 uploads = "fixtures/wordpress/uploads.tar.zst"
+plugins = "fixtures/wordpress/plugins.tar.gz"
 manifest = "fixtures/wordpress/manifest.toml"
 
 [seed]
@@ -326,14 +330,17 @@ Approximate build flow:
 2. Install WordPress, plugins and the test theme.
 3. Run the seed script (pages, fields, blocks, sample products).
 4. Export the database (`dpx db snap` or `wp db export`).
-5. Archive uploads.
+5. Archive uploads and regular plugins (`wp-content/plugins`, e.g.
+   WooCommerce); plugins under `[source].plugins` are mu-plugins and stay
+   out of the snapshot because they are always redeployed from source.
 6. Write `manifest.toml` with checksums, WP version, PHP/database versions
-   and plugin commit SHAs.
+   (and WooCommerce's version when installed) and plugin commit SHAs.
 7. Destroy the stand.
 
-A test run verifies the manifest, imports the database and uploads, then runs
-the test command. If the fixture is missing, the command fails with the exact
-`fixture build` invocation instead of silently creating a new one.
+A test run verifies the manifest, replaces regular plugins, imports the
+database and uploads, then runs the test command. If the fixture is missing,
+the command fails with the exact `fixture build` invocation instead of
+silently creating a new one.
 
 Fixture contents must be synthetic. Do not export a real customer database.
 
@@ -417,9 +424,12 @@ afterwards.
 - Fixture build/verify and manifest.
 - Profiles for `cfs_next`, `block-composer` and `furniture-constructor`.
 - WP-CLI `eval-file` tests and seed scripts.
+- WooCommerce fixture on PHP 8.5 (all three plugins require it; the fixture
+  pins the plugin code alongside data).
 
 Acceptance: a clean run imports the fixture, activates all three plugins and
-passes the smoke suite; the manifest records exact plugin commits.
+WooCommerce, passes the smoke suite on real products and admin screens, and
+the manifest records exact plugin commits and the WooCommerce version.
 
 ### Phase 5 — E2E and artifacts
 
