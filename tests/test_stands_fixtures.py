@@ -321,11 +321,14 @@ def test_profile_fixture_explicit_paths_resolve_against_cwd(tmp_path, monkeypatc
     path.write_text(
         '[stand]\nbackend = "ddev"\n\n[fixture]\n'
         'db = "fixtures/db.sql.gz"\nuploads = "fixtures/uploads.tar.gz"\n'
+        'plugins = "fixtures/plugins.tar.gz"\n'
         'manifest = "fixtures/manifest.toml"\n\n[test]\ncommand = ["true"]\n',
         encoding="utf-8",
     )
     profile = load_profile_file(path)
     assert profile.fixture.db == (tmp_path / "fixtures/db.sql.gz").resolve()
+    assert profile.fixture.uploads == (tmp_path / "fixtures/uploads.tar.gz").resolve()
+    assert profile.fixture.plugins == (tmp_path / "fixtures/plugins.tar.gz").resolve()
     assert profile.fixture.manifest == (tmp_path / "fixtures/manifest.toml").resolve()
 
 
