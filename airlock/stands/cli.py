@@ -633,6 +633,7 @@ def _cmd_fixture_build(args: argparse.Namespace) -> int:
     print(f"[i] Fixture for profile {profile.name} built:")
     print(f"    {base_dir / 'db.sql.gz'}")
     print(f"    {base_dir / 'uploads.tar.gz'}")
+    print(f"    {base_dir / 'plugins.tar.gz'}")
     print(f"    {manifest}")
     return 0
 

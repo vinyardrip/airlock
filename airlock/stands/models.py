@@ -116,6 +116,7 @@ class FixtureSpec:
     db: Path
     uploads: Path
     manifest: Path
+    plugins: Path
 
 
 @dataclass(frozen=True)
@@ -147,6 +148,7 @@ class StandProfile:
     fixture: FixtureSpec | None = None
     artifact_paths: tuple[str, ...] = ()
     dump_db: str = "never"  # "always" | "on-failure" | "never"
+    ddev_php: str | None = None  # optional [backend.ddev].php override
 
 
 @dataclass

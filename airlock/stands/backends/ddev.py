@@ -76,10 +76,18 @@ class DdevBackend(LocalBackend):
         (self.workdir / STAGING_ARTIFACTS_DIRNAME).mkdir(exist_ok=True)
 
         name = project_name_for(self.workdir.name)
-        self._ddev(
-            ["config", "--project-name", name, "--project-type", "wordpress", "--docroot", ""],
-            "ddev-config",
-        )
+        config_args = [
+            "config",
+            "--project-name",
+            name,
+            "--project-type",
+            "wordpress",
+            "--docroot",
+            "",
+        ]
+        if self.profile.ddev_php is not None:
+            config_args += ["--php-version", self.profile.ddev_php]
+        self._ddev(config_args, "ddev-config")
         self._dpx_ddev(["start"], "ddev-start")
         self._assert_workdir_writable()
         self._dpx_ddev(["wp", "core", "download"], "wp-core-download")

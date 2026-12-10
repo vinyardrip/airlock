@@ -3,14 +3,15 @@
 A fixture is built once by `airlock stand fixture build <profile>` and
 reused by many runs: a stand is created fresh (WordPress + profile plugins
 + seed command), the database is exported with `wp db export`, the uploads
-directory is archived, and everything is recorded in a TOML manifest with
-SHA-256 checksums, WP/PHP/database versions and the exact plugin commits
-(`git rev-parse HEAD` per `[source].plugins` entry).
+directory and regular plugins are archived, and everything is recorded in a
+TOML manifest with SHA-256 checksums, WP/PHP/database versions and the exact
+plugin commits (`git rev-parse HEAD` per `[source].plugins` entry).
 
 A run that declares `[fixture]` verifies the manifest and imports the
-database and uploads instead of seeding. The import never touches the
-fixture files themselves; plugin *code* always comes fresh from
-`[source].plugins` — the fixture pins data, sources provide code.
+database, uploads and regular plugins instead of seeding. The import never
+touches the fixture files themselves; mu-plugin *code* always comes fresh
+from `[source].plugins` — the fixture pins data and non-mu dependencies
+(WooCommerce), sources provide the test plugins.
 
 Two deliberate deviations from the roadmap sketch (§8), both stdlib-driven:
 
@@ -28,6 +29,7 @@ import dataclasses
 import gzip
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -58,7 +60,11 @@ __all__ = [
 MANIFEST_NAME = "manifest.toml"
 DEFAULT_DB_NAME = "db.sql.gz"
 DEFAULT_UPLOADS_NAME = "uploads.tar.gz"
-FORMAT = 1
+DEFAULT_PLUGINS_NAME = "plugins.tar.gz"
+FORMAT = 2
+
+# WordPress plugin headers live in a docblock: ` * Version: 10.6.1`.
+_PLUGIN_VERSION_RE = re.compile(r"^\s*\*?\s*Version:\s*(\S+)", re.IGNORECASE)
 
 
 def fixtures_root(home: Path | None = None) -> Path:
@@ -69,9 +75,16 @@ def fixture_dir(name: str, home: Path | None = None) -> Path:
     return fixtures_root(home) / name
 
 
-def default_fixture_paths(profile_name: str, home: Path | None = None) -> tuple[Path, Path, Path]:
+def default_fixture_paths(
+    profile_name: str, home: Path | None = None
+) -> tuple[Path, Path, Path, Path]:
     base = fixture_dir(profile_name, home)
-    return base / DEFAULT_DB_NAME, base / DEFAULT_UPLOADS_NAME, base / MANIFEST_NAME
+    return (
+        base / DEFAULT_DB_NAME,
+        base / DEFAULT_UPLOADS_NAME,
+        base / MANIFEST_NAME,
+        base / DEFAULT_PLUGINS_NAME,
+    )
 
 
 @dataclass(frozen=True)
@@ -81,9 +94,10 @@ class Manifest:
     profile: str
     built_at: str
     source_url: str | None
-    versions: dict[str, str]  # wordpress / php / database
-    files: dict[str, dict[str, str]]  # "db"|"uploads" -> {file, sha256}
+    versions: dict[str, str]  # wordpress / php / database / woocommerce
+    files: dict[str, dict[str, str]]  # "db"|"uploads"|"plugins" -> {file, sha256}
     plugins: dict[str, str]  # plugin basename -> commit sha
+    format: int = FORMAT
 
 
 def _toml_str(value: str) -> str:
@@ -93,7 +107,7 @@ def _toml_str(value: str) -> str:
 def write_manifest(path: Path, manifest: Manifest) -> None:
     lines = [
         "# Written by `airlock stand fixture build`; do not edit by hand.",
-        f"format = {FORMAT}",
+        f"format = {manifest.format}",
         f"profile = {_toml_str(manifest.profile)}",
         f"built_at = {_toml_str(manifest.built_at)}",
     ]
@@ -103,8 +117,10 @@ def write_manifest(path: Path, manifest: Manifest) -> None:
     lines.append("[versions]")
     for key in sorted(manifest.versions):
         lines.append(f"{key} = {_toml_str(manifest.versions[key])}")
-    for group in ("db", "uploads"):
-        entry = manifest.files[group]
+    for group in ("db", "uploads", "plugins"):
+        entry = manifest.files.get(group)
+        if entry is None:
+            continue
         lines += ["", f"[files.{group}]", f"file = {_toml_str(entry['file'])}"]
         lines.append(f"sha256 = {_toml_str(entry['sha256'])}")
     lines.append("")
@@ -134,8 +150,9 @@ def read_manifest(path: Path) -> Manifest:
             versions=dict(data["versions"]),
             files=dict(data["files"]),
             plugins=dict(data.get("plugins", {})),
+            format=int(data.get("format", 1)),
         )
-    except (KeyError, TypeError) as exc:
+    except (KeyError, TypeError, ValueError) as exc:
         raise ProfileError(f"fixture manifest {path} is missing fields: {exc}") from exc
 
 
@@ -150,13 +167,20 @@ def sha256_file(path: Path) -> str:
 def verify_manifest(
     manifest: Manifest, base_dir: Path, *, profile_name: str
 ) -> None:
-    """Check that both fixture files exist and match their checksums.
+    """Check that the fixture files exist and match their checksums.
+
+    Format 1 fixtures carry only the database and uploads. Format 2 adds
+    the `plugins` archive (WooCommerce and other non-mu dependencies), so
+    it is required when the manifest declares it or the format is 2.
 
     On any mismatch the error carries the exact rebuild command, per §8:
     a missing fixture must fail loudly instead of being rebuilt silently.
     """
     hint = f"build it first: airlock stand fixture build {profile_name}"
-    for group in ("db", "uploads"):
+    groups = ["db", "uploads"]
+    if manifest.format >= 2 or "plugins" in manifest.files:
+        groups.append("plugins")
+    for group in groups:
         entry = manifest.files.get(group)
         if not entry or "file" not in entry or "sha256" not in entry:
             raise ProfileError(f"fixture manifest has no [files.{group}] entry; {hint}")
@@ -186,14 +210,25 @@ def import_fixture(
 ) -> None:
     """Import a built fixture into a freshly prepared stand.
 
-    Verifies checksums, imports the database dump, replaces the uploads
-    directory, and rewrites the build-time site URL to this stand's URL.
+    Verifies checksums, replaces regular plugins and uploads, imports the
+    database dump, and rewrites the build-time site URL to this stand's URL.
     """
     spec = profile.fixture
     assert spec is not None  # callers guarantee it
     manifest = read_manifest(spec.manifest)
     base_dir = spec.manifest.parent
     verify_manifest(manifest, base_dir, profile_name=profile.name)
+
+    # Regular plugins (WooCommerce and other non-mu dependencies) live in the
+    # fixture archive: the database alone is not enough to boot a site whose
+    # `active_plugins` references code that a fresh install does not have.
+    plugins_entry = manifest.files.get("plugins")
+    if plugins_entry is not None:
+        plugins_target = workdir / "wp-content" / "plugins"
+        if plugins_target.exists():
+            shutil.rmtree(plugins_target)
+        plugins_archive = base_dir / plugins_entry["file"]
+        safe_extract_tar(plugins_archive, workdir / "wp-content")
 
     dump_gz = base_dir / manifest.files["db"]["file"]
     dump_sql = workdir / "fixture-import.sql"
@@ -234,7 +269,7 @@ def safe_extract_tar(archive: Path, dest_dir: Path) -> None:
                 # Pre-PEP-706 interpreters: our _check_member already ran.
                 tar.extractall(dest_dir)
     except (OSError, tarfile.TarError) as exc:
-        raise BackendError(f"cannot extract fixture uploads {archive}: {exc}") from exc
+        raise BackendError(f"cannot extract fixture archive {archive}: {exc}") from exc
 
 
 def _check_member(member: tarfile.TarInfo, dest: Path) -> None:
@@ -285,32 +320,53 @@ def build_fixture(profile: StandProfile, *, home: Path | None = None) -> Path:
 
         uploads_dir = workdir / "wp-content" / "uploads"
         uploads_gz = base_dir / DEFAULT_UPLOADS_NAME
+        wp_content = workdir / "wp-content"
         with tarfile.open(uploads_gz, "w:gz") as tar:
             if uploads_dir.is_dir():
                 for member in sorted(uploads_dir.rglob("*")):
                     if member.is_file() or member.is_dir():
-                        tar.add(member, arcname=str(member.relative_to(workdir)))
+                        tar.add(member, arcname=str(member.relative_to(wp_content)))
+
+        # Regular plugins are pinned with the fixture: the database records
+        # `active_plugins`, so a fresh stand cannot boot without the matching
+        # code (WooCommerce is the main dependency). Test plugins under
+        # `[source].plugins` are still deployed fresh as mu-plugins.
+        plugins_dir = workdir / "wp-content" / "plugins"
+        plugins_gz = base_dir / DEFAULT_PLUGINS_NAME
+        with tarfile.open(plugins_gz, "w:gz") as tar:
+            if plugins_dir.is_dir():
+                for member in sorted(plugins_dir.rglob("*")):
+                    if member.is_file() or member.is_dir():
+                        tar.add(member, arcname=str(member.relative_to(wp_content)))
+
+        versions = {
+            "wordpress": _wp_output(
+                fresh, instance, workdir, ["core", "version"], "fixture-wp-version", home
+            ),
+            "php": _wp_output(
+                fresh, instance, workdir, ["eval", "echo PHP_VERSION;"], "fixture-php-version", home
+            ),
+            "database": _wp_output(
+                fresh, instance, workdir,
+                ["db", "query", "--skip-column-names", "SELECT VERSION();"],
+                "fixture-db-version", home,
+            ),
+        }
+        woocommerce_version = _plugin_header_version(
+            plugins_dir / "woocommerce" / "woocommerce.php"
+        )
+        if woocommerce_version is not None:
+            versions["woocommerce"] = woocommerce_version
 
         manifest = Manifest(
             profile=profile.name,
             built_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             source_url=instance.url,
-            versions={
-                "wordpress": _wp_output(
-                    fresh, instance, workdir, ["core", "version"], "fixture-wp-version", home
-                ),
-                "php": _wp_output(
-                    fresh, instance, workdir, ["eval", "echo PHP_VERSION;"], "fixture-php-version", home
-                ),
-                "database": _wp_output(
-                    fresh, instance, workdir,
-                    ["db", "query", "--skip-column-names", "SELECT VERSION();"],
-                    "fixture-db-version", home,
-                ),
-            },
+            versions=versions,
             files={
                 "db": {"file": DEFAULT_DB_NAME, "sha256": sha256_file(db_gz)},
                 "uploads": {"file": DEFAULT_UPLOADS_NAME, "sha256": sha256_file(uploads_gz)},
+                "plugins": {"file": DEFAULT_PLUGINS_NAME, "sha256": sha256_file(plugins_gz)},
             },
             plugins={p.name: _git_commit(p) for p in profile.source_plugins},
         )
@@ -320,6 +376,19 @@ def build_fixture(profile: StandProfile, *, home: Path | None = None) -> Path:
         raise
     destroy_stand(instance.id, home=home)
     return base_dir
+
+
+def _plugin_header_version(plugin_file: Path) -> str | None:
+    """Read the `Version:` header from a plugin bootstrap file (best effort)."""
+    try:
+        text = plugin_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines()[:80]:
+        match = _PLUGIN_VERSION_RE.match(line)
+        if match:
+            return match.group(1).strip()
+    return None
 
 
 def _git_commit(plugin_dir: Path) -> str:

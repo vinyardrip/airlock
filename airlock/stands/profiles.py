@@ -18,8 +18,8 @@ name and re-resolve through the same chain later; file-based profiles store
 their path (`profile_source`) so `stand run <id>` can reload them.
 
 Strictness is deliberate ("declarative profiles, explicit commands"):
-unknown sections/keys, non-string env values and the `[backend]` override
-section are errors, not silent no-ops.
+unknown sections/keys, non-string env values and unknown backend override
+keys are errors, not silent no-ops.
 """
 
 from __future__ import annotations
@@ -49,6 +49,9 @@ VALID_KEEP_ARTIFACTS = ("always", "on-failure", "never")
 # DDEV-safe and filesystem-safe; stand ids embed the profile name.
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
+# DDEV accepts major.minor PHP versions (8.4, 8.5, ...), not patch releases.
+_PHP_VERSION_RE = re.compile(r"^\d+\.\d+$")
+
 _DURATION_RE = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 
 _TOP_LEVEL_SECTIONS = ("stand", "source", "seed", "test", "fixture", "artifacts", "backend")
@@ -58,10 +61,12 @@ _SECTION_KEYS = {
     "source": ("path", "exclude", "plugins"),
     "seed": ("command",),
     "test": ("command", "env", "env_passthrough"),
-    "fixture": ("db", "uploads", "manifest"),
+    "fixture": ("db", "uploads", "manifest", "plugins"),
     "artifacts": ("paths", "dump_db"),
-    "backend": (),  # reserved, rejected at build time
+    "backend": ("ddev",),  # backend-specific overrides, validated in _build_profile
 }
+
+_BACKEND_DDEV_KEYS = ("php",)
 
 
 def validate_profile_name(name: str) -> str:
@@ -188,6 +193,15 @@ def _check_shape(data: dict, display: str) -> None:
         for key in body:
             if key not in allowed:
                 raise ProfileError(f"{display}: unknown key {section}.{key}")
+        if section == "backend" and "ddev" in body:
+            ddev = body["ddev"]
+            if not isinstance(ddev, dict):
+                raise ProfileError(f"{display}: [backend.ddev] must be a table")
+            for key in ddev:
+                if key not in _BACKEND_DDEV_KEYS:
+                    raise ProfileError(
+                        f"{display}: unknown key backend.ddev.{key}"
+                    )
 
 
 def _deep_merge(base: dict, overlay: dict) -> None:
@@ -206,9 +220,6 @@ def _deep_merge(base: dict, overlay: dict) -> None:
 def _build_profile(
     name: str, data: dict, *, origin: Path | None, display: str
 ) -> StandProfile:
-    if "backend" in data:
-        raise ProfileError(f"{display}: [backend] overrides are not supported yet")
-
     stand = data.get("stand", {})
     backend = stand.get("backend")
     if backend is None:
@@ -219,6 +230,19 @@ def _build_profile(
             f"(available: {', '.join(VALID_BACKENDS)}; "
             "see ROADMAP-STANDS.md §7)"
         )
+
+    ddev_options = data.get("backend", {}).get("ddev", {})
+    ddev_php = ddev_options.get("php")
+    if ddev_php is not None:
+        if not isinstance(ddev_php, str) or not _PHP_VERSION_RE.fullmatch(ddev_php):
+            raise ProfileError(
+                f"{display}: backend.ddev.php must look like \"8.5\""
+            )
+        if backend != "ddev":
+            raise ProfileError(
+                f"{display}: [backend.ddev] requires the ddev backend "
+                f"(profile uses {backend!r})"
+            )
     timeout_seconds = parse_duration(stand.get("timeout", "10m"))
     keep_artifacts = stand.get("keep_artifacts", "on-failure")
     if keep_artifacts not in VALID_KEEP_ARTIFACTS:
@@ -301,6 +325,7 @@ def _build_profile(
         fixture=fixture,
         artifact_paths=artifact_paths,
         dump_db=dump_db,
+        ddev_php=ddev_php,
     )
 
 
@@ -320,14 +345,16 @@ def _build_fixture_spec(name: str, section: dict, display: str) -> FixtureSpec:
     # module — a module-level import here would close the cycle.
     from airlock.stands.fixtures import default_fixture_paths
 
-    db, uploads, manifest = default_fixture_paths(name)
+    db, uploads, manifest, plugins = default_fixture_paths(name)
     if "db" in section:
         db = _source_path(section["db"], f"{display}: fixture.db")
     if "uploads" in section:
         uploads = _source_path(section["uploads"], f"{display}: fixture.uploads")
     if "manifest" in section:
         manifest = _source_path(section["manifest"], f"{display}: fixture.manifest")
-    return FixtureSpec(db=db, uploads=uploads, manifest=manifest)
+    if "plugins" in section:
+        plugins = _source_path(section["plugins"], f"{display}: fixture.plugins")
+    return FixtureSpec(db=db, uploads=uploads, manifest=manifest, plugins=plugins)
 
 
 def _string_list(value: object, where: str) -> list[str]:

@@ -107,6 +107,15 @@ paths = ["test-results", "playwright-report"]
     assert profile.dump_db == "never"
 
 
+def test_backend_ddev_php_is_parsed(tmp_path):
+    body = (
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nphp = "8.5"\n\n'
+        '[test]\ncommand = ["true"]\n'
+    )
+    profile = load_profile_file(_write_profile(tmp_path, body))
+    assert profile.ddev_php == "8.5"
+
+
 def test_relative_source_resolves_against_cwd(tmp_path, monkeypatch):
     (tmp_path / "tree").mkdir()
     monkeypatch.chdir(tmp_path)
@@ -168,6 +177,16 @@ def test_home_relative_source_expands(tmp_path, monkeypatch):
         '[stand]\nbackend = "ddev"\n\n[artifacts]\ndump_db = "sometimes"\n\n[test]\ncommand = ["true"]\n',
         # DB dumps are a ddev feature
         '[stand]\nbackend = "local"\n\n[artifacts]\ndump_db = "on-failure"\n\n[test]\ncommand = ["true"]\n',
+        # backend overrides only accept known keys
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nnodejs = "22"\n\n[test]\ncommand = ["true"]\n',
+        # backend overrides must be tables
+        '[stand]\nbackend = "ddev"\n\n[backend]\nddev = "8.5"\n\n[test]\ncommand = ["true"]\n',
+        # php must be a major.minor string
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nphp = 8.5\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nphp = "8"\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nphp = "8.5.1"\n\n[test]\ncommand = ["true"]\n',
+        # ddev overrides require the ddev backend
+        '[stand]\nbackend = "local"\n\n[backend.ddev]\nphp = "8.5"\n\n[test]\ncommand = ["true"]\n',
     ],
 )
 def test_invalid_profiles_rejected(tmp_path, body):

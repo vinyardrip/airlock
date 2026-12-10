@@ -186,22 +186,31 @@ def test_manifest_write_read_roundtrip(tmp_path):
     assert read_manifest(path) == manifest
 
 
-def test_verify_manifest_checks_files_and_checksums(tmp_path):
-    base = tmp_path / "fx"
-    base.mkdir()
+def _fixture_files(base: Path) -> tuple[Path, Path, Path]:
+    base.mkdir(parents=True, exist_ok=True)
     db = base / "db.sql.gz"
     with gzip.open(db, "wb") as fh:
         fh.write(b"dump")
-    uploads = base / "uploads.tar.gz"
-    with tarfile.open(uploads, "w:gz") as tar:
-        info = tarfile.TarInfo("uploads/keep.txt")
-        payload = b"data"
-        info.size = len(payload)
-        tar.addfile(info, io.BytesIO(payload))
+    archives = []
+    for name in ("uploads.tar.gz", "plugins.tar.gz"):
+        archive = base / name
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo(f"{name.split('.')[0]}/keep.txt")
+            payload = b"data"
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+        archives.append(archive)
+    return db, archives[0], archives[1]
+
+
+def test_verify_manifest_checks_files_and_checksums(tmp_path):
+    base = tmp_path / "fx"
+    db, uploads, plugins = _fixture_files(base)
     manifest = Manifest(
         profile="wpf", built_at="t", source_url=None, versions={},
-        files={"db": {"file": "db.sql.gz", "sha256": sha256_file(db)},
-               "uploads": {"file": "uploads.tar.gz", "sha256": sha256_file(uploads)}},
+        files={"db": {"file": db.name, "sha256": sha256_file(db)},
+               "uploads": {"file": uploads.name, "sha256": sha256_file(uploads)},
+               "plugins": {"file": plugins.name, "sha256": sha256_file(plugins)}},
         plugins={},
     )
     verify_manifest(manifest, base, profile_name="wpf")  # ok
@@ -209,6 +218,7 @@ def test_verify_manifest_checks_files_and_checksums(tmp_path):
     bad = dataclasses.replace(manifest, files={
         "db": {"file": "db.sql.gz", "sha256": "0" * 64},
         "uploads": manifest.files["uploads"],
+        "plugins": manifest.files["plugins"],
     })
     with pytest.raises(ProfileError, match="checksum mismatch.*airlock stand fixture build wpf"):
         verify_manifest(bad, base, profile_name="wpf")
@@ -216,9 +226,29 @@ def test_verify_manifest_checks_files_and_checksums(tmp_path):
     absent = dataclasses.replace(manifest, files={
         "db": {"file": "nope.sql.gz", "sha256": sha256_file(db)},
         "uploads": manifest.files["uploads"],
+        "plugins": manifest.files["plugins"],
     })
     with pytest.raises(ProfileError, match="fixture file missing"):
         verify_manifest(absent, base, profile_name="wpf")
+
+    no_plugins = dataclasses.replace(manifest, files={
+        "db": manifest.files["db"],
+        "uploads": manifest.files["uploads"],
+    })
+    with pytest.raises(ProfileError, match=r"no \[files\.plugins\] entry"):
+        verify_manifest(no_plugins, base, profile_name="wpf")
+
+
+def test_format1_manifest_still_verifies_without_plugins(tmp_path):
+    base = tmp_path / "fx"
+    db, uploads, _plugins = _fixture_files(base)
+    manifest = Manifest(
+        profile="old", built_at="t", source_url=None, versions={},
+        files={"db": {"file": db.name, "sha256": sha256_file(db)},
+               "uploads": {"file": uploads.name, "sha256": sha256_file(uploads)}},
+        plugins={}, format=1,
+    )
+    verify_manifest(manifest, base, profile_name="old")  # ok, plugins not required
 
 
 # --- safe extraction -------------------------------------------------------------------
@@ -277,8 +307,10 @@ def test_profile_fixture_defaults_point_at_fixture_dir():
             encoding="utf-8",
         )
         profile = load_profile_file(path)
-    db, uploads, manifest = default_fixture_paths("wpf")
-    assert profile.fixture == FixtureSpec(db=db, uploads=uploads, manifest=manifest)
+    db, uploads, manifest, plugins = default_fixture_paths("wpf")
+    assert profile.fixture == FixtureSpec(
+        db=db, uploads=uploads, manifest=manifest, plugins=plugins
+    )
 
 
 def test_profile_fixture_explicit_paths_resolve_against_cwd(tmp_path, monkeypatch):
@@ -366,11 +398,18 @@ def _write_built_fixture(base: Path, profile_name: str, source_url: str) -> Mani
         info = tarfile.TarInfo("uploads/2026/12/from-fixture.txt")
         info.size = 6
         tar.addfile(info, io.BytesIO(b"bucket"))
+    plugins = base / "plugins.tar.gz"
+    with tarfile.open(plugins, "w:gz") as tar:
+        info = tarfile.TarInfo("plugins/woocommerce/woocommerce.php")
+        payload = b"<?php // WooCommerce"
+        info.size = len(payload)
+        tar.addfile(info, io.BytesIO(payload))
     manifest = Manifest(
         profile=profile_name, built_at="t", source_url=source_url,
         versions={"wordpress": "6.9.0"},
         files={"db": {"file": "db.sql.gz", "sha256": sha256_file(db)},
-               "uploads": {"file": "uploads.tar.gz", "sha256": sha256_file(uploads)}},
+               "uploads": {"file": "uploads.tar.gz", "sha256": sha256_file(uploads)},
+               "plugins": {"file": "plugins.tar.gz", "sha256": sha256_file(plugins)}},
         plugins={},
     )
     write_manifest(base / "manifest.toml", manifest)
@@ -380,11 +419,11 @@ def _write_built_fixture(base: Path, profile_name: str, source_url: str) -> Mani
 def test_import_fixture_replaces_data_and_skips_seed(stub_log, tmp_path):
     base = fixture_dir("wpimp")
     _write_built_fixture(base, "wpimp", source_url="https://build-stand.ddev.site")
-    db, uploads, manifest = default_fixture_paths("wpimp")
+    db, uploads, manifest, plugins = default_fixture_paths("wpimp")
     profile = _ddev_profile(
         name="wpimp",
         seed_command=("wp", "post", "create", "--post_title=should-not-run"),
-        fixture=FixtureSpec(db=db, uploads=uploads, manifest=manifest),
+        fixture=FixtureSpec(db=db, uploads=uploads, manifest=manifest, plugins=plugins),
     )
 
     instance = create_stand(profile, stand_id="wpimp-import")
@@ -396,6 +435,12 @@ def test_import_fixture_replaces_data_and_skips_seed(stub_log, tmp_path):
         wc = Path(instance.workdir) / "wp-content" / "uploads"
         assert (wc / "2026/12/from-fixture.txt").read_bytes() == b"bucket"
         assert not (wc / "stale.txt").exists()
+        # regular plugins come from the fixture, not from a fresh install
+        plugin = (
+            Path(instance.workdir)
+            / "wp-content" / "plugins" / "woocommerce" / "woocommerce.php"
+        )
+        assert plugin.read_bytes() == b"<?php // WooCommerce"
         # build-time URL rewritten to this stand's URL
         assert f"search-replace https://build-stand.ddev.site {instance.url}" in calls
         assert read_record(instance.id).state is StandState.READY
@@ -409,8 +454,11 @@ def test_import_rejects_checksum_mismatch(stub_log):
     # Corrupt the database after the manifest pinned its checksum.
     with gzip.open(base / "db.sql.gz", "wb") as fh:
         fh.write(b"tampered")
-    db, uploads, manifest = default_fixture_paths("wpbad")
-    profile = _ddev_profile(name="wpbad", fixture=FixtureSpec(db=db, uploads=uploads, manifest=manifest))
+    db, uploads, manifest, plugins = default_fixture_paths("wpbad")
+    profile = _ddev_profile(
+        name="wpbad",
+        fixture=FixtureSpec(db=db, uploads=uploads, manifest=manifest, plugins=plugins),
+    )
 
     with pytest.raises(ProfileError, match="checksum mismatch"):
         create_stand(profile, stand_id="wpbad-import")
@@ -420,8 +468,11 @@ def test_import_rejects_checksum_mismatch(stub_log):
 
 
 def test_missing_manifest_is_a_fail_fast_profile_error(stub_log):
-    db, uploads, manifest = default_fixture_paths("wpgone")
-    profile = _ddev_profile(name="wpgone", fixture=FixtureSpec(db=db, uploads=uploads, manifest=manifest))
+    db, uploads, manifest, plugins = default_fixture_paths("wpgone")
+    profile = _ddev_profile(
+        name="wpgone",
+        fixture=FixtureSpec(db=db, uploads=uploads, manifest=manifest, plugins=plugins),
+    )
     with pytest.raises(ProfileError, match="airlock stand fixture build wpgone"):
         create_stand(profile, stand_id="wpgone-import")
 
@@ -431,12 +482,14 @@ def test_missing_manifest_is_a_fail_fast_profile_error(stub_log):
 
 def test_build_fixture_exports_data_and_records_provenance(stub_log, tmp_path):
     repo, sha = _plugin_repo(tmp_path / "repos", "wpproj")
-    db, uploads, manifest_path = default_fixture_paths("wpbuild")
+    db, uploads, manifest_path, plugins_path = default_fixture_paths("wpbuild")
     profile = _ddev_profile(
         name="wpbuild",
         seed_command=("wp", "eval-file", "seed.php"),
         source_plugins=(repo,),
-        fixture=FixtureSpec(db=db, uploads=uploads, manifest=manifest_path),
+        fixture=FixtureSpec(
+            db=db, uploads=uploads, manifest=manifest_path, plugins=plugins_path
+        ),
     )
 
     base_dir = build_fixture(profile)
@@ -444,6 +497,7 @@ def test_build_fixture_exports_data_and_records_provenance(stub_log, tmp_path):
     assert base_dir == fixture_dir("wpbuild")
     manifest = read_manifest(manifest_path)
     assert manifest.profile == "wpbuild"
+    assert manifest.format == 2
     assert manifest.versions == {
         "wordpress": "6.9.0", "php": "8.4.5", "database": "11.8.2-MariaDB-ubu2404-log",
     }
@@ -451,6 +505,10 @@ def test_build_fixture_exports_data_and_records_provenance(stub_log, tmp_path):
     assert manifest.source_url and manifest.source_url.endswith(".ddev.site")
     assert manifest.files["db"]["sha256"] == sha256_file(base_dir / "db.sql.gz")
     assert manifest.files["uploads"]["sha256"] == sha256_file(base_dir / "uploads.tar.gz")
+    assert manifest.files["plugins"]["sha256"] == sha256_file(base_dir / "plugins.tar.gz")
+    # Archives are rooted at wp-content/, the directory import extracts into.
+    with tarfile.open(base_dir / "uploads.tar.gz", "r:gz") as tar:
+        assert "uploads/stale.txt" in tar.getnames()
 
     calls = "\n".join(_calls(stub_log))
     assert "wp db export fixture-export.sql" in calls
@@ -460,6 +518,37 @@ def test_build_fixture_exports_data_and_records_provenance(stub_log, tmp_path):
     assert records and all(
         read_record(p.name).state is StandState.DESTROYED for p in records
     )
+
+
+def test_build_fixture_records_woocommerce_version(stub_log, tmp_path, monkeypatch):
+    def create_with_woo(profile, **kwargs):
+        instance = create_stand(profile, **kwargs)
+        woo = (
+            Path(instance.workdir)
+            / "wp-content" / "plugins" / "woocommerce" / "woocommerce.php"
+        )
+        woo.parent.mkdir(parents=True, exist_ok=True)
+        woo.write_text(
+            "<?php\n/**\n * Plugin Name: WooCommerce\n * Version: 10.6.1\n */\n",
+            encoding="utf-8",
+        )
+        return instance
+
+    monkeypatch.setattr("airlock.stands.lifecycle.create_stand", create_with_woo)
+    db, uploads, manifest_path, plugins_path = default_fixture_paths("wpwoo")
+    profile = _ddev_profile(
+        name="wpwoo",
+        fixture=FixtureSpec(
+            db=db, uploads=uploads, manifest=manifest_path, plugins=plugins_path
+        ),
+    )
+
+    build_fixture(profile)
+
+    manifest = read_manifest(manifest_path)
+    assert manifest.versions["woocommerce"] == "10.6.1"
+    with tarfile.open(plugins_path, "r:gz") as tar:
+        assert "plugins/woocommerce/woocommerce.php" in tar.getnames()
 
 
 def test_build_fixture_requires_git_repo(stub_log, tmp_path):

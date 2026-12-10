@@ -203,6 +203,24 @@ def test_prepare_runs_wordpress_sequence_and_sets_url(stub_log):
     destroy_stand(instance.id)
 
 
+def test_prepare_passes_php_version_to_ddev_config(stub_log):
+    instance = create_stand(_ddev_profile(ddev_php="8.5"), stand_id="wp-php85")
+    try:
+        calls = "\n".join(_calls(stub_log))
+        assert "config --project-name wp-php85 --project-type wordpress" in calls
+        assert "--php-version 8.5" in calls
+    finally:
+        destroy_stand(instance.id)
+
+
+def test_prepare_omits_php_version_without_override(stub_log):
+    instance = create_stand(_ddev_profile(), stand_id="wp-phpdefault")
+    try:
+        assert "--php-version" not in "\n".join(_calls(stub_log))
+    finally:
+        destroy_stand(instance.id)
+
+
 def test_unwritable_workdir_fails_before_wordpress_download(stub_log, monkeypatch):
     monkeypatch.setenv("DDEV_STUB_EXEC_FAIL", "1")
 
