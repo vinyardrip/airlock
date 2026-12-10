@@ -226,6 +226,7 @@ newest-first order and adds a `Created` column (`2026-11-19 04:21`).
 | `airlock stand test <profile> [--json] [--ci]` | Ephemeral runtime for integration/e2e tests: create → run → destroy; returns the test command's exit code. `--ci` implies `--json` and sets `CI=1`. |
 | `airlock stand up/run/down` | The same lifecycle by hand: create a stand, run tests on it repeatedly, destroy it. `down --force` kills a stuck DDEV project. |
 | `airlock stand status/logs <id>` | One stand's full state (lock, artifacts, last error) / its run log (`-f` follows a live run). |
+| `airlock stand shell <id>` | Interactive shell in a ready stand: `bash` in the workdir for local, `dpx ddev ssh` in the container for DDEV; holds the stand lock. |
 | `airlock stand doctor [--orphans]` | Backend tools + registry consistency; `--orphans` also scans the work root. |
 | `airlock stand prune [--dry-run]` | Repair crashed stands, delete corrupt records and leftover/unrecorded work directories; rotate old metadata (newest 3 destroyed/failed kept). |
 
@@ -248,6 +249,7 @@ airlock stand test my.toml --json   # one JSON object: exit code, log, artifacts
 airlock stand test my.toml --ci     # CI mode: JSON + CI=1 for the test command
 airlock stand up ./my.toml     # keep the stand for interactive debugging
 airlock stand run <id>         # re-run tests on it
+airlock stand shell <id>       # interactive shell inside the stand
 airlock stand status <id>      # state, lock, artifacts, last error
 airlock stand logs <id> [-f]   # print (or follow) the run log
 airlock stand down <id>        # destroy

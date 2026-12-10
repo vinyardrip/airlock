@@ -15,7 +15,12 @@ from pathlib import Path
 import pytest
 
 import airlock.stands.lifecycle as lifecycle
-from airlock.stands.lifecycle import create_stand, destroy_stand, run_on_stand
+from airlock.stands.lifecycle import (
+    create_stand,
+    destroy_stand,
+    run_on_stand,
+    shell_on_stand,
+)
 from airlock.stands.models import (
     BackendError,
     ProfileError,
@@ -23,7 +28,13 @@ from airlock.stands.models import (
     StandProfile,
     StandState,
 )
-from airlock.stands.registry import artifacts_path, meta_root, read_record, write_record
+from airlock.stands.registry import (
+    artifacts_path,
+    lock_is_free,
+    meta_root,
+    read_record,
+    write_record,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -476,3 +487,28 @@ def test_destroy_rotates_terminal_records_fifo(tmp_path):
     assert not (meta_root() / "bash-old-1").exists()
     assert read_record("bash-old-2") is not None
     assert read_record("bash-old-3") is not None
+
+
+# --- interactive shell -------------------------------------------------------------------
+
+def test_shell_holds_the_stand_lock_for_the_session(tmp_path, monkeypatch):
+    profile = _profile(tmp_path)
+    instance = create_stand(profile)
+    seen = {}
+
+    class FakeBackend:
+        def shell(self, stand):
+            seen["id"] = stand.id
+            seen["busy"] = not lock_is_free(stand.id)
+            return 0
+
+    real_get_backend = lifecycle.get_backend
+    monkeypatch.setattr(lifecycle, "get_backend", lambda *_a, **_kw: FakeBackend())
+
+    assert shell_on_stand(instance, profile) == 0
+    assert seen == {"id": instance.id, "busy": True}
+    assert lock_is_free(instance.id)  # released after the session
+
+    monkeypatch.setattr(lifecycle, "get_backend", real_get_backend)
+    destroy_stand(instance.id)
+

@@ -44,6 +44,7 @@ airlock stand test my.toml --keep   # прогон упал, стенд оста
 airlock stand status <id>           # состояние, lock, артефакты, последняя ошибка
 airlock stand logs <id> -f          # лог прогона (следить)
 airlock stand run <id>              # прогнать тест-команду ещё раз на живом стенде
+airlock stand shell <id>            # интерактивная оболочка: bash в workdir / ddev ssh
 airlock stand down <id>             # уничтожить (idempotent)
 ```
 

@@ -15,7 +15,7 @@ import pytest
 
 import airlock.stands.lifecycle as lifecycle
 from airlock.stands.backends import get_backend
-from airlock.stands.backends.ddev import project_name_for
+from airlock.stands.backends.ddev import DdevBackend, project_name_for
 from airlock.stands.lifecycle import create_stand, destroy_stand
 from airlock.stands.models import BackendError, StandProfile, StandState
 from airlock.stands.registry import read_record
@@ -219,6 +219,41 @@ def test_prepare_omits_php_version_without_override(stub_log):
         assert "--php-version" not in "\n".join(_calls(stub_log))
     finally:
         destroy_stand(instance.id)
+
+
+def test_shell_enters_ddev_ssh_with_full_env(tmp_path, monkeypatch):
+    import airlock.stands.backends.ddev as ddev_mod
+    from airlock.stands.models import StandInstance, StandState
+
+    calls = []
+
+    def fake_run(cmd, *, cwd, env=None):
+        calls.append((cmd, cwd, env))
+        return 0
+
+    monkeypatch.setattr(ddev_mod, "run_interactive", fake_run)
+    workdir = tmp_path / "wp-shell"
+    workdir.mkdir()
+    instance = StandInstance(
+        id="wp-shell", profile="wp", backend="ddev", state=StandState.READY,
+        created_at="t", updated_at="t", workdir=str(workdir),
+    )
+
+    assert DdevBackend(_ddev_profile(), workdir).shell(instance) == 0
+
+    cmd, cwd, env = calls[0]
+    assert cmd == ["dpx", "ddev", "ssh", "--here"]
+    assert cwd == workdir
+    assert env["DDEV_NONINTERACTIVE"] == "true"
+    assert "HOME" in env  # DDEV needs the real ~/.ddev, not the stand HOME
+
+
+def test_run_interactive_passes_exit_code_and_reports_missing_shell(tmp_path):
+    from airlock.stands.backends.base import run_interactive
+
+    assert run_interactive(["bash", "-c", "exit 7"], cwd=tmp_path) == 7
+    with pytest.raises(BackendError, match="cannot start interactive shell"):
+        run_interactive(["/definitely/missing-shell"], cwd=tmp_path)
 
 
 def test_unwritable_workdir_fails_before_wordpress_download(stub_log, monkeypatch):

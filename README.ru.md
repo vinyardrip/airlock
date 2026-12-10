@@ -255,6 +255,7 @@ airlock stand test my.toml --json   # один JSON-объект: код вых�
 airlock stand test my.toml --ci     # CI-режим: JSON + CI=1 для тест-команды
 airlock stand up ./my.toml     # оставить стенд для интерактивной отладки
 airlock stand run <id>         # прогнать тесты ещё раз
+airlock stand shell <id>       # интерактивная оболочка внутри стенда
 airlock stand status <id>      # состояние, блокировка, артефакты, последняя ошибка
 airlock stand logs <id> [-f]   # показать (или следить за) лог прогона
 airlock stand down <id>        # уничтожить

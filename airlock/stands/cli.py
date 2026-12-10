@@ -1,12 +1,10 @@
 """CLI for `airlock stand` — the disposable-runtime command group.
 
-Implements the contract from ROADMAP-STANDS.md §4: the full command surface
-is visible in `--help`, and commands reserved for later phases print a
-pointing error instead of failing silently. Implemented today (Phases 1–4):
-list, up, run, test (+ `--keep`), down, status, logs (+ `-f`), doctor
-(+ `--orphans`), prune (+ `--dry-run`), fixture build — local and ddev
-backends — plus the stack-flag shorthand (`-php -wordpress` etc., see
-`airlock/stands/stacks.py`) for profile-consuming commands.
+Implements the full contract from ROADMAP-STANDS.md §4: list, up, run, test
+(+ `--keep`), down, shell, status, logs (+ `-f`), doctor (+ `--orphans`),
+prune (+ `--dry-run`), fixture build — local and ddev backends — plus the
+stack-flag shorthand (`-php -wordpress` etc., see `airlock/stands/stacks.py`)
+for profile-consuming commands.
 
 Exit codes (§4): 0 success, 1 test failure, 2 usage/config error,
 3 environment/backend error. A failing test command's exit code is passed
@@ -29,6 +27,7 @@ from airlock.stands.lifecycle import (
     create_stand,
     destroy_stand,
     run_on_stand,
+    shell_on_stand,
     test_profile_report,
 )
 from airlock.stands.models import (
@@ -73,9 +72,6 @@ ROADMAP-STANDS.md
 exit codes: 0 ok, 1 test failure, 2 usage/config, 3 environment/backend;
 a test command's own exit code is passed through
 {stack_help()}"""
-
-_PLANNED = {"shell": "a later phase"}
-
 
 _PARSER: argparse.ArgumentParser | None = None
 
@@ -181,16 +177,6 @@ def cmd_stand(args: argparse.Namespace) -> int:
     except StandError as exc:
         print(f"[err] {exc}", file=sys.stderr)
         return 2
-
-
-def _planned(command: str) -> int:
-    when = _PLANNED[command]
-    print(
-        f"[err] 'airlock stand {command}' is planned for {when}; "
-        "see ROADMAP-STANDS.md §11.",
-        file=sys.stderr,
-    )
-    return 2
 
 
 def _profile_arg(args: argparse.Namespace) -> str:
@@ -658,8 +644,18 @@ def _cmd_prune(args: argparse.Namespace) -> int:
     return 0
 
 
-# Planned commands: visible in --help (Phase 0 contract), pointing errors now.
-def _cmd_shell(args): return _planned("shell")
+def _cmd_shell(args: argparse.Namespace) -> int:
+    """Open an interactive shell inside a ready stand."""
+    record = _resolve_record(args.stand)
+    if record is None:
+        raise ProfileError(f"no stand matches '{args.stand}'")
+    profile = _profile_for_record(record)
+    print(
+        f"[i] Shell in stand {record.id} ({profile.backend}); "
+        "exit to return to airlock",
+        flush=True,
+    )
+    return shell_on_stand(record, profile)
 
 
 def _cmd_fixture(args: argparse.Namespace) -> int:

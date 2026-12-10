@@ -92,6 +92,9 @@ Semantics:
 - `stand up` leaves the instance running for interactive debugging.
 - `stand run` executes another suite against an existing instance.
 - `stand down` is idempotent; `--force` kills a stuck backend.
+- `stand shell` opens an interactive shell in a ready stand: `bash` in the
+  workdir with the stand environment for the local backend, `dpx ddev ssh`
+  in the web container for DDEV. The per-stand lock is held for the session.
 - `stand list` shows profile, id, state, URL, age and workdir.
 - `stand doctor` checks external tools (`dpx`, `ddev`, `docker`, `pnpm`,
   `playwright` when needed), stale registry entries and orphaned DDEV

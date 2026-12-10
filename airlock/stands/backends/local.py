@@ -12,11 +12,13 @@ into the source checkout (ROADMAP-STANDS.md §6).
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
-from airlock.stands.backends.base import Backend
-from airlock.stands.models import BackendError, STAGING_ARTIFACTS_DIRNAME
+from airlock.stands.backends.base import Backend, run_interactive
+from airlock.stands.models import BackendError, STAGING_ARTIFACTS_DIRNAME, StandInstance
+from airlock.stands.runner import build_env
 
 __all__ = ["LocalBackend", "DEFAULT_EXCLUDES"]
 
@@ -64,6 +66,17 @@ class LocalBackend(Backend):
 
     def stop(self, force: bool = False) -> None:
         return
+
+    def shell(self, instance: StandInstance) -> int:
+        """Open the user's shell in the stand workdir with the test env.
+
+        The allowlisted environment keeps secrets and the real HOME out of
+        the session; only the shell executable is taken from the caller.
+        """
+        env = build_env(self.profile, instance, self.workdir)
+        shell = os.environ.get("SHELL") or "bash"
+        env["SHELL"] = shell
+        return run_interactive([shell], cwd=self.workdir, env=env)
 
     def url(self) -> str | None:
         return None

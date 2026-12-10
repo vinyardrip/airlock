@@ -59,6 +59,7 @@ __all__ = [
     "TestReport",
     "create_stand",
     "run_on_stand",
+    "shell_on_stand",
     "destroy_stand",
     "test_profile",
     "test_profile_report",
@@ -267,6 +268,31 @@ def _run_locked(
     _collect_artifacts(instance, result, profile, backend, home)
     _transition(instance, StandState.READY, home)
     return result
+
+
+def shell_on_stand(
+    instance: StandInstance, profile: StandProfile, *, home: Path | None = None
+) -> int:
+    """Open an interactive shell on a `ready` stand; the lock is held.
+
+    The stand state does not change: the shell is a debugging session, not a
+    test run. Holding the per-stand lock for the session keeps `down`/`run`
+    from mutating the workdir under the user's feet. Returns the shell's
+    exit code.
+    """
+    with stand_lock(instance.id, home):
+        if instance.state is not StandState.READY:
+            raise ProfileError(
+                f"stand {instance.id} is not ready (state: {instance.state.value})"
+            )
+        workdir = Path(instance.workdir)
+        if not workdir.is_dir():
+            raise BackendError(
+                f"stand {instance.id} working directory is missing: {workdir}\n"
+                "the backend died mid-run; inspect with 'airlock stand doctor'"
+            )
+        backend = get_backend(profile.backend, profile, workdir)
+        return backend.shell(instance)
 
 
 def _collect_artifacts(

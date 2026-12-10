@@ -94,10 +94,10 @@ def test_bare_stand_prints_help(fake_paths):
     assert "list" in out
 
 
-def test_planned_shell_points_at_roadmap(fake_paths):
+def test_shell_missing_stand(fake_paths):
     code, _out, err = _run_cli("airlock", "stand", "shell", "some-id")
     assert code == 2
-    assert "planned for a later phase" in err
+    assert "no stand matches" in err
 
 
 def test_fixture_build_requires_ddev_profile(fake_paths):
@@ -226,6 +226,38 @@ def test_up_run_down_cycle_via_cli(fake_paths, tmp_path):
     code, out, _err = _run_cli("airlock", "stand", "down", "cycle")
     assert code == 0
     assert "Destroyed stand" in out
+
+
+def test_shell_opens_in_stand_workdir(fake_paths, tmp_path):
+    from airlock.stands.registry import list_records
+
+    profile = tmp_path / "shell.toml"
+    profile.write_text(MINIMAL, encoding="utf-8")
+    code, _out, _err = _run_cli("airlock", "stand", "up", str(profile))
+    assert code == 0
+    stand_id = list_records()[0].id
+
+    env = dict(
+        os.environ,
+        HOME=str(fake_paths),
+        AIRLOCK_STAND_ROOT=str(tmp_path / "stands"),
+        SHELL="/bin/bash",
+    )
+    repo = Path(__file__).resolve().parent.parent
+    proc = subprocess.run(
+        [sys.executable, "-m", "airlock", "stand", "shell", stand_id],
+        cwd=repo,
+        env=env,
+        text=True,
+        input='printf "id=%s\\ndir=%s\\n" "$AIRLOCK_STAND_ID" "$AIRLOCK_STAND_DIR"; exit\n',
+        capture_output=True,
+        timeout=30,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert f"id={stand_id}" in proc.stdout
+    assert f"dir={tmp_path / 'stands' / stand_id}" in proc.stdout
+    assert "Shell in stand" in proc.stdout
 
 
 def test_doctor_empty_registry_ok(fake_paths):
@@ -372,6 +404,20 @@ def _write_record(state, stand_id="bash-crash", workdir="/nowhere/x"):
             workdir=workdir,
         )
     )
+
+
+def test_shell_requires_ready_stand(fake_paths):
+    _write_record("DESTROYED")
+    code, _out, err = _run_cli("airlock", "stand", "shell", "bash-crash")
+    assert code == 2
+    assert "not ready" in err
+
+
+def test_shell_missing_workdir_is_backend_error(fake_paths):
+    _write_record("READY")
+    code, _out, err = _run_cli("airlock", "stand", "shell", "bash-crash")
+    assert code == 3
+    assert "working directory is missing" in err
 
 
 def test_doctor_orphans_flags_unrecorded_workdir(fake_paths, tmp_path):

@@ -39,8 +39,13 @@ import os
 import shutil
 from pathlib import Path
 
+from airlock.stands.backends.base import run_interactive
 from airlock.stands.backends.local import DEFAULT_EXCLUDES, LocalBackend
-from airlock.stands.models import BackendError, STAGING_ARTIFACTS_DIRNAME
+from airlock.stands.models import (
+    BackendError,
+    STAGING_ARTIFACTS_DIRNAME,
+    StandInstance,
+)
 from airlock.stands.registry import artifacts_dir
 from airlock.stands.runner import run_command
 
@@ -236,6 +241,15 @@ class DdevBackend(LocalBackend):
             raise BackendError(
                 f"docker volume rm failed with exit code {rm.exit_code} (log: {rm_log})"
             )
+
+    def shell(self, instance: StandInstance) -> int:
+        """Open a shell in the DDEV web container (dpx/ddev ssh).
+
+        DDEV needs the invocation environment (HOME for ~/.ddev, Docker
+        credentials), so this deliberately does not use the test-command
+        allowlist. The session lands in the project's docroot.
+        """
+        return run_interactive(self._dpx_cmd(["ssh"]), cwd=self.workdir, env=_op_env())
 
     def url(self) -> str | None:
         url = self._describe_url()

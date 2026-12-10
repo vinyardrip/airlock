@@ -8,12 +8,31 @@ no `stop` action; the DDEV backend owns its project lifecycle here.
 
 from __future__ import annotations
 
+import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from airlock.stands.models import StandProfile
+from airlock.stands.models import BackendError, StandInstance, StandProfile
 
-__all__ = ["Backend"]
+__all__ = ["Backend", "run_interactive"]
+
+
+def run_interactive(
+    cmd: list[str], *, cwd: Path, env: dict[str, str] | None = None
+) -> int:
+    """Run an interactive child attached to the caller's stdio.
+
+    Ctrl+C is handled by the child (it owns the terminal); the parent only
+    translates the interrupted wait into the shell convention 130. Signal
+    deaths are normalized to 128+N so the CLI can pass them through.
+    """
+    try:
+        code = subprocess.call(cmd, cwd=cwd, env=env)
+    except KeyboardInterrupt:
+        return 130
+    except OSError as exc:
+        raise BackendError(f"cannot start interactive shell {cmd[0]!r}: {exc}") from exc
+    return 128 - code if code < 0 else code
 
 
 class Backend(ABC):
@@ -43,6 +62,17 @@ class Backend(ABC):
         Used by the failure-artifact path (`[artifacts].dump_db`). The base
         implementation is a no-op for backends without a database.
         """
+
+    def shell(self, instance: StandInstance) -> int:
+        """Open an interactive shell inside the stand's runtime.
+
+        Returns the shell's exit code. Backends override this; the default
+        refuses so a new backend cannot silently fall back to a real shell
+        outside the stand.
+        """
+        raise BackendError(
+            f"backend {self.name!r} does not support an interactive shell"
+        )
 
     @abstractmethod
     def url(self) -> str | None:
