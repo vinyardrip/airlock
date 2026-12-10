@@ -471,6 +471,53 @@ def test_prune_skips_stand_with_live_lock(fake_paths):
         os.close(fd)
 
 
+def test_prune_retains_only_newest_terminal_records(fake_paths):
+    from airlock.stands.models import StandInstance, StandState
+    from airlock.stands.registry import read_record, write_record
+
+    for day in range(1, 6):
+        write_record(
+            StandInstance(
+                id=f"bash-old-{day}",
+                profile="bash",
+                backend="local",
+                state=StandState.DESTROYED,
+                created_at=f"2026-12-{day:02d}T12:00:00+00:00",
+                updated_at=f"2026-12-{day:02d}T12:00:00+00:00",
+                workdir=f"/nowhere/old-{day}",
+            )
+        )
+    write_record(
+        StandInstance(
+            id="bash-kept",
+            profile="bash",
+            backend="local",
+            state=StandState.READY,
+            created_at="2026-12-06T12:00:00+00:00",
+            updated_at="2026-12-06T12:00:00+00:00",
+            workdir="/nowhere/kept",
+        )
+    )
+
+    code, out, _err = _run_cli("airlock", "stand", "prune", "--dry-run")
+    assert code == 0
+    assert "remove old record bash-old-1" in out
+    assert "remove old record bash-old-2" in out
+    assert "remove old record bash-old-3" not in out
+    assert read_record("bash-old-1") is not None  # dry run touched nothing
+
+    code, out, _err = _run_cli("airlock", "stand", "prune")
+    assert code == 0
+    assert "remove old record bash-old-1" in out
+    assert "remove old record bash-old-2" in out
+    for day in (1, 2):
+        assert read_record(f"bash-old-{day}") is None
+    for day in (3, 4, 5):
+        assert read_record(f"bash-old-{day}").state is StandState.DESTROYED
+    # Ready (including --keep debugging sessions) is never rotated.
+    assert read_record("bash-kept").state is StandState.READY
+
+
 # --- Phase 2 acceptance: kill -9 mid-run → doctor → prune ------------------------------
 
 

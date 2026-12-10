@@ -227,7 +227,7 @@ newest-first order and adds a `Created` column (`2026-11-19 04:21`).
 | `airlock stand up/run/down` | The same lifecycle by hand: create a stand, run tests on it repeatedly, destroy it. `down --force` kills a stuck DDEV project. |
 | `airlock stand status/logs <id>` | One stand's full state (lock, artifacts, last error) / its run log (`-f` follows a live run). |
 | `airlock stand doctor [--orphans]` | Backend tools + registry consistency; `--orphans` also scans the work root. |
-| `airlock stand prune [--dry-run]` | Repair crashed stands, delete corrupt records and leftover/unrecorded work directories. |
+| `airlock stand prune [--dry-run]` | Repair crashed stands, delete corrupt records and leftover/unrecorded work directories; rotate old metadata (newest 3 destroyed/failed kept). |
 
 ## Runtime stands (experimental)
 
@@ -274,8 +274,11 @@ directory in `AIRLOCK_STAND_ARTIFACTS`; `[artifacts].paths` adds workdir
 paths such as `playwright-report` and `test-results`, and
 `[artifacts].dump_db = "on-failure"` preserves a SQL dump for DDEV profiles.
 Records outlive the working directory so
-`stand list`/`stand doctor` can explain what happened. Exit codes: 0 ok,
-test command's own code on failure, 2 usage/config, 3 environment/backend.
+`stand list`/`stand doctor` can explain what happened; destroyed/failed
+records are rotated FIFO — the newest 3 are kept, older metadata and
+artifacts are removed, while kept (`ready`) and transitional stands are
+never touched. Exit codes: 0 ok, test command's own code on failure,
+2 usage/config, 3 environment/backend.
 
 `stand test --json` prints one machine-readable summary object;
 `--ci` implies it, sets `CI=1` for the test command and never prompts.

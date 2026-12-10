@@ -96,7 +96,10 @@ Semantics:
 - `stand doctor` checks external tools (`dpx`, `ddev`, `docker`, `pnpm`,
   `playwright` when needed), stale registry entries and orphaned DDEV
   projects.
-- `stand prune` removes stale metadata and backend resources after a crash.
+- `stand prune` removes stale metadata and backend resources after a crash;
+  it also rotates terminal records FIFO — the newest 3 destroyed/failed are
+  kept, older metadata and artifacts are deleted, kept (`ready`) stands and
+  transitional states are never touched.
 
 Exit codes: `0` success, `1` test failure, `2` usage/config error,
 `3` environment/backend error. Cleanup failure is reported separately and
@@ -405,9 +408,12 @@ command returns non-zero; no directory or process is left behind.
 - `stand.json`, lock files, `stand list/status/logs`.
 - `stand doctor --orphans` and `stand prune`.
 - `--keep` and artifact preservation.
+- FIFO retention of terminal records: `down`/`prune` keep the newest 3
+  destroyed/failed entries and delete older metadata with their artifacts.
 
 Acceptance: after a simulated crash (`kill -9`), `doctor` reports the orphan
-and `prune` removes it without touching healthy stands.
+and `prune` removes it without touching healthy stands; repeated
+create/destroy cycles never accumulate terminal records beyond the limit.
 
 ### Phase 3 — DDEV backend
 

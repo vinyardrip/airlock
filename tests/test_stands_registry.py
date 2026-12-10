@@ -15,6 +15,7 @@ import pytest
 
 from airlock.stands.models import ProfileError, StandError, StandInstance, StandState
 from airlock.stands.registry import (
+    DEFAULT_KEEP_RECORDS,
     artifacts_dir,
     default_work_root,
     format_age,
@@ -23,6 +24,8 @@ from airlock.stands.registry import (
     lock_is_free,
     meta_root,
     new_stand_id,
+    prune_candidates,
+    prune_terminal_records,
     read_record,
     record_path,
     stand_lock,
@@ -262,3 +265,63 @@ def test_unrecorded_workdirs_lists_only_unknown_dirs(fake_home):
     known_dir.rmdir()
     stray.rmdir()
     (root / "file.txt").unlink()
+
+
+# --- retention ------------------------------------------------------------------------
+
+def _write_terminal(stand_id: str, day: int, state: StandState = StandState.DESTROYED):
+    write_record(_instance(stand_id, f"2026-12-{day:02d}T12:00:00+00:00", state))
+
+
+def test_prune_candidates_keeps_newest_terminal_records(fake_home):
+    for day in range(1, 6):
+        _write_terminal(f"bash-old-{day}", day)
+    _write_terminal("bash-failed", 6, StandState.FAILED)
+    write_record(_instance("bash-ready", "2026-12-07T12:00:00+00:00"))
+    write_record(_instance("bash-running", "2026-12-08T12:00:00+00:00", StandState.RUNNING))
+
+    candidates = prune_candidates(list_records())
+
+    # Newest terminal first: failed(6), old-5, old-4. The rest are FIFO.
+    assert [record.id for record in candidates] == [
+        "bash-old-3", "bash-old-2", "bash-old-1",
+    ]
+    assert DEFAULT_KEEP_RECORDS == 3
+
+
+def test_prune_terminal_records_deletes_metadata_and_keeps_non_terminal(fake_home):
+    for day in range(1, 5):
+        _write_terminal(f"bash-old-{day}", day)
+    write_record(_instance("bash-ready", "2026-12-05T12:00:00+00:00"))
+
+    deleted = prune_terminal_records()
+
+    assert deleted == ["bash-old-1"]
+    assert read_record("bash-old-1") is None
+    assert not (meta_root() / "bash-old-1").exists()
+    for day in (2, 3, 4):
+        assert read_record(f"bash-old-{day}").state is StandState.DESTROYED
+    assert read_record("bash-ready").state is StandState.READY
+
+
+def test_prune_terminal_records_skips_live_lock_and_exclusions(fake_home):
+    for day in range(1, 5):
+        _write_terminal(f"bash-old-{day}", day)
+
+    fd = _foreign_lock("bash-old-1")
+    try:
+        assert prune_terminal_records() == []  # busy record is not deleted
+        assert read_record("bash-old-1") is not None
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+    assert prune_terminal_records(exclude={"bash-old-1"}) == []
+    assert prune_terminal_records() == ["bash-old-1"]
+
+
+def test_prune_candidates_zero_keep_and_validation(fake_home):
+    _write_terminal("bash-a", 1)
+    assert [r.id for r in prune_candidates(list_records(), keep=0)] == ["bash-a"]
+    with pytest.raises(ValueError):
+        prune_candidates(list_records(), keep=-1)

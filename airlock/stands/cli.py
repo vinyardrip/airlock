@@ -41,6 +41,7 @@ from airlock.stands.models import (
 from airlock.stands.profiles import resolve_profile
 from airlock.stands.stacks import add_stack_flags, resolve_stack, stack_help
 from airlock.stands.registry import (
+    DEFAULT_KEEP_RECORDS,
     artifacts_path,
     delete_record,
     format_age,
@@ -49,6 +50,8 @@ from airlock.stands.registry import (
     format_stand_table,
     lock_is_free,
     min_free_bytes,
+    prune_candidates,
+    prune_terminal_records,
     read_record,
     record_dir,
     unrecorded_workdirs,
@@ -561,9 +564,12 @@ def _cmd_prune(args: argparse.Namespace) -> int:
     Targets: crashed non-terminal stands (no live lock holder) and orphans
     → repaired via `down`; corrupt records → deleted; destroyed stands with
     leftover workdirs and unrecorded work directories → deleted. Healthy
-    stands (ready/in-use) are never touched.
+    stands (ready/in-use) are never touched. Finally, only the newest
+    `DEFAULT_KEEP_RECORDS` destroyed/failed records are kept (FIFO); older
+    metadata and artifacts are removed.
     """
     actions: list[tuple[str, callable]] = []
+    repaired_ids: set[str] = set()
     for record in list_records():
         workdir = Path(record.workdir)
         if record.state is StandState.CORRUPT:
@@ -573,6 +579,7 @@ def _cmd_prune(args: argparse.Namespace) -> int:
         elif record.state is StandState.ORPHAN or (
             _operation_crashed(record)
         ):
+            repaired_ids.add(record.id)
             actions.append(
                 (
                     f"repair {record.id} (state: {record.state.value}) via down",
@@ -594,23 +601,58 @@ def _cmd_prune(args: argparse.Namespace) -> int:
             )
         )
 
-    if not actions:
-        print("[i] Nothing to prune.")
-        return 0
+    def retention_candidates() -> list:
+        """Terminal records that retention would remove after the repairs."""
+        predicted = []
+        for record in list_records():
+            if record.state is StandState.CORRUPT:
+                continue
+            if record.id in repaired_ids:
+                record = replace(record, state=StandState.DESTROYED)
+            predicted.append(record)
+        return prune_candidates(predicted)
+
     if args.dry_run:
+        candidates = retention_candidates()
+        if not actions and not candidates:
+            print("[i] Nothing to prune.")
+            return 0
         print("[i] Would execute (dry run):")
         for description, _fn in actions:
             print(f"  - {description}")
+        for record in candidates:
+            print(
+                f"  - remove old record {record.id} "
+                f"(keep last {DEFAULT_KEEP_RECORDS} destroyed/failed)"
+            )
         return 0
 
     failures = 0
+    pruned_any = False
     for description, fn in actions:
         try:
             fn()
+            pruned_any = True
             print(f"[i] Pruned: {description}")
         except (BackendError, ProfileError, OSError) as exc:
             failures += 1
             print(f"[!] Prune failed ({description}): {exc}", file=sys.stderr)
+
+    try:
+        deleted = prune_terminal_records()
+    except OSError as exc:
+        failures += 1
+        deleted = []
+        print(f"[!] Prune failed (remove old records): {exc}", file=sys.stderr)
+    for stand_id in deleted:
+        pruned_any = True
+        print(
+            f"[i] Pruned: remove old record {stand_id} "
+            f"(keep last {DEFAULT_KEEP_RECORDS} destroyed/failed)"
+        )
+
+    if not pruned_any and not failures:
+        print("[i] Nothing to prune.")
     if failures:
         return 3
     return 0

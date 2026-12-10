@@ -45,6 +45,7 @@ from airlock.stands.registry import (
     artifacts_dir,
     ensure_disk_space,
     new_stand_id,
+    prune_terminal_records,
     read_record,
     record_dir,
     stand_lock,
@@ -395,7 +396,15 @@ def destroy_stand(
     if read_record(stand_id, home) is None:
         raise ProfileError(f"no stand matches '{stand_id}'")
     with stand_lock(stand_id, home):
-        return _destroy_locked(stand_id, force=force, home=home)
+        instance = _destroy_locked(stand_id, force=force, home=home)
+        if instance.state is StandState.DESTROYED:
+            # FIFO retention: keep the newest terminal records (artifacts
+            # included), never the one this call just reported on.
+            try:
+                prune_terminal_records(home=home, exclude={instance.id})
+            except OSError:
+                pass  # best-effort cleanup; the stand itself is destroyed
+        return instance
 
 
 def _destroy_locked(

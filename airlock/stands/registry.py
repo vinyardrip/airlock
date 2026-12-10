@@ -54,6 +54,8 @@ __all__ = [
     "stand_lock",
     "lock_is_free",
     "unrecorded_workdirs",
+    "prune_candidates",
+    "prune_terminal_records",
     "min_free_bytes",
     "free_disk_bytes",
     "ensure_disk_space",
@@ -62,6 +64,10 @@ __all__ = [
 # Phase 6 disk guard: refuse to create a stand below this much free space.
 # Overridable with AIRLOCK_STAND_MIN_FREE_GB (0 disables the guard).
 DEFAULT_MIN_FREE_BYTES = 1024**3
+
+# Registry retention: keep this many newest destroyed/failed records; older
+# metadata (and their artifacts) is disposable, like ck archives.
+DEFAULT_KEEP_RECORDS = 3
 
 
 def min_free_bytes() -> int:
@@ -294,6 +300,51 @@ def list_records(home: Path | None = None) -> list[StandInstance]:
             records.append(record)
     records.sort(key=lambda r: (r.created_at, r.id), reverse=True)
     return records
+
+
+def prune_candidates(
+    records: list[StandInstance], keep: int = DEFAULT_KEEP_RECORDS
+) -> list[StandInstance]:
+    """Terminal records beyond the newest `keep` (FIFO retention policy).
+
+    Only `destroyed` and `failed` records are eligible: `ready`/`running`
+    stands (including `--keep` debugging) are never touched, and transitional
+    states are owned by the lifecycle. The order matches `list_records`:
+    newest `created_at` first, id as the tie-breaker.
+    """
+    if keep < 0:
+        raise ValueError("keep must not be negative")
+    terminal = [
+        record
+        for record in records
+        if record.state in (StandState.DESTROYED, StandState.FAILED)
+    ]
+    terminal.sort(key=lambda r: (r.created_at, r.id), reverse=True)
+    return terminal[keep:]
+
+
+def prune_terminal_records(
+    *,
+    keep: int = DEFAULT_KEEP_RECORDS,
+    home: Path | None = None,
+    exclude: set[str] | frozenset[str] = frozenset(),
+) -> list[str]:
+    """Delete old terminal records; returns the ids actually removed.
+
+    A record whose lock is held by a live operation is skipped, and so is
+    anything in `exclude` (the stand the caller is currently reporting on).
+    """
+    deleted: list[str] = []
+    for record in prune_candidates(list_records(home), keep):
+        if record.id in exclude:
+            continue
+        try:
+            with stand_lock(record.id, home):
+                delete_record(record.id, home)
+        except ProfileError:
+            continue  # busy: a `down`/`run`/`logs` process owns it
+        deleted.append(record.id)
+    return deleted
 
 
 def format_age(created_at: str, now: datetime | None = None) -> str:

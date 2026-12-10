@@ -16,7 +16,13 @@ import pytest
 
 import airlock.stands.lifecycle as lifecycle
 from airlock.stands.lifecycle import create_stand, destroy_stand, run_on_stand
-from airlock.stands.models import BackendError, ProfileError, StandProfile, StandState
+from airlock.stands.models import (
+    BackendError,
+    ProfileError,
+    StandInstance,
+    StandProfile,
+    StandState,
+)
 from airlock.stands.registry import artifacts_path, meta_root, read_record, write_record
 
 
@@ -440,3 +446,33 @@ def test_sigterm_interrupts_run_and_cleans_up(tmp_path):
     record = read_record(instance.id)
     assert record.state is StandState.DESTROYED
     assert record.last_error and "interrupted" in record.last_error
+
+
+# --- registry retention ------------------------------------------------------------------
+
+def _terminal_record(stand_id: str, created_at: str) -> StandInstance:
+    return StandInstance(
+        id=stand_id,
+        profile="bash",
+        backend="local",
+        state=StandState.DESTROYED,
+        created_at=created_at,
+        updated_at=created_at,
+        workdir=f"/nowhere/{stand_id}",
+    )
+
+
+def test_destroy_rotates_terminal_records_fifo(tmp_path):
+    for day in range(1, 4):
+        write_record(_terminal_record(f"bash-old-{day}", f"2000-01-0{day}T00:00:00+00:00"))
+
+    instance = create_stand(_profile(tmp_path))
+    destroy_stand(instance.id)
+
+    # The stand just destroyed is never deleted by its own cleanup.
+    assert read_record(instance.id).state is StandState.DESTROYED
+    # Newest terminal records: instance, old-3, old-2; old-1 was rotated out.
+    assert read_record("bash-old-1") is None
+    assert not (meta_root() / "bash-old-1").exists()
+    assert read_record("bash-old-2") is not None
+    assert read_record("bash-old-3") is not None
