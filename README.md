@@ -116,15 +116,17 @@ exit
 ```
 
 Nothing is merged. The sandbox stays in `~/sandboxes/<project>_<id>` with all
-your work — committed and uncommitted alike. Resume later directly:
+your work — committed and uncommitted alike. Resume later with the full
+guarded environment (wrapper on `PATH`, `AIRLOCK_*` markers, prompt shim):
 
 ```text
-cd ~/sandboxes/<project>_<id>
+airlock resume
 ```
 
-(A plain `cd` gives you a normal shell: the repo-level guards baked into the
-sandbox keep working, while the interactive git wrapper belongs to the
-`airlock enter` session.)
+The sandbox remembers its main project and base commit in
+`.git/airlock.json`, so `base+N` and the deferred-merge guards keep working.
+A plain `cd ~/sandboxes/<project>_<id>` still works, but gives you a normal
+shell without the interactive git wrapper.
 
 ### 4. Finish: the work IS ready
 
@@ -188,8 +190,8 @@ happens from the main repo, where you can see exactly what you are pushing.
 
 ### Picking the sandbox (smart selection)
 
-You almost never type the full id. Without an argument, `merge`/`clean` look
-at the current project: one sandbox is auto-selected
+You almost never type the full id. Without an argument, `merge`/`clean`/`resume`
+look at the current project: one sandbox is auto-selected
 (`[i] Auto-selected sandbox: ...`), several produce a numbered list **sorted
 newest first** — entry 1 is the latest sandbox, so Enter picks the freshest
 work, not an old archive. Each line shows the sandbox state plus its HEAD
@@ -217,6 +219,7 @@ newest-first order and adds a `Created` column (`2026-11-19 04:21`).
 | Command | Purpose |
 | --- | --- |
 | `airlock enter` | Clone the current project into `~/sandboxes/<project>_<id>`, set up the bare remote, open a guarded subshell. |
+| `airlock resume [<id>]` | Re-enter an existing sandbox with the same guarded environment (wrapper on `PATH`, `AIRLOCK_*` markers, prompt shim). |
 | `airlock merge [<id>]` | Push the sandbox branch, show the version-config diff separately, confirm (y/N), merge into the main repo; runs `mise install` if version configs changed. |
 | `airlock list` | All sandboxes (newest first) with project, id, creation date, branch and clean/dirty status. |
 | `airlock clean [<id>]` | Delete a sandbox; refuses when the tree is dirty or commits are unpushed (`--force` bypasses the checks but still asks to type `yes`). |

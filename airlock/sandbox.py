@@ -1,31 +1,123 @@
-"""Sandbox creation for `airlock enter`.
+"""Sandbox creation and per-sandbox metadata.
 
 Sandbox layout:
 - Sandboxes live under <home>/sandboxes/<project>_<id>.
 - A bare "push target" remote lives under <home>/.local/share/airlock/remotes/.
 - Inside the sandbox: origin = bare remote, upstream = the project's
   original GitHub remote with push disabled via `no_push://<project>`.
+- `.git/airlock.json` records the main project root, the base commit and the
+  last-used time; it is inside `.git`, so the work tree never becomes dirty.
 """
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
-from datetime import datetime
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
+
+from airlock.shell import base_info
 
 __all__ = [
     "SandboxError",
+    "SandboxMeta",
     "sandbox_root",
+    "sandbox_meta_path",
+    "read_sandbox_meta",
+    "write_sandbox_meta",
+    "touch_sandbox_meta",
     "bare_remote_path",
     "new_sandbox_id",
     "parse_sandbox_name",
     "create_sandbox",
 ]
 
+META_FILENAME = "airlock.json"
+
 
 class SandboxError(Exception):
     """Raised when a sandbox setup command fails."""
+
+
+@dataclass(frozen=True)
+class SandboxMeta:
+    """Bookkeeping for one sandbox, stored in `.git/airlock.json`."""
+
+    project: str
+    project_root: str
+    base_sha: str
+    base_ref: str
+    created_at: str
+    last_used_at: str = ""
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def sandbox_meta_path(sandbox_path: Path) -> Path:
+    """Metadata lives inside `.git`; a missing `.git` means a broken sandbox."""
+    return sandbox_path / ".git" / META_FILENAME
+
+
+def read_sandbox_meta(sandbox_path: Path) -> SandboxMeta | None:
+    """Read metadata, tolerating old sandboxes and corrupt files."""
+    try:
+        data = json.loads(sandbox_meta_path(sandbox_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    def text(name: str, default: str = "") -> str | None:
+        value = data.get(name, default)
+        return value if isinstance(value, str) else None
+
+    project = text("project")
+    project_root = text("project_root")
+    if not project or not project_root:
+        return None
+    required = {
+        "base_sha": text("base_sha"),
+        "base_ref": text("base_ref", "HEAD"),
+        "created_at": text("created_at"),
+        "last_used_at": text("last_used_at"),
+    }
+    if any(value is None for value in required.values()):
+        return None
+    return SandboxMeta(
+        project=project,
+        project_root=project_root,
+        base_sha=required["base_sha"] or "",
+        base_ref=required["base_ref"] or "HEAD",
+        created_at=required["created_at"] or "",
+        last_used_at=required["last_used_at"] or "",
+    )
+
+
+def write_sandbox_meta(sandbox_path: Path, meta: SandboxMeta) -> None:
+    """Persist metadata inside the sandbox's `.git` directory."""
+    path = sandbox_meta_path(sandbox_path)
+    if not path.parent.is_dir():
+        raise SandboxError(f"cannot write sandbox metadata: no .git in {sandbox_path}")
+    try:
+        path.write_text(json.dumps(asdict(meta), indent=2) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise SandboxError(f"cannot write sandbox metadata: {exc}") from exc
+
+
+def touch_sandbox_meta(sandbox_path: Path) -> bool:
+    """Refresh `last_used_at`; best effort, never blocks entering a sandbox."""
+    meta = read_sandbox_meta(sandbox_path)
+    if meta is None:
+        return False
+    try:
+        write_sandbox_meta(sandbox_path, replace(meta, last_used_at=_now_iso()))
+    except (OSError, SandboxError):
+        return False
+    return True
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> str:
@@ -105,6 +197,10 @@ def create_sandbox(project_root: Path, project_name: str) -> Path:
     if not bare.exists():
         _run(["git", "init", "--bare", "-q", str(bare)])
 
+    # Recorded before the clone: `airlock resume` uses these to rebuild the
+    # same prompt marker (main advanced -> base+N).
+    base_sha, base_ref = base_info(project_root)
+
     # `git clone --local` sets origin to the local source path, so remember the
     # original remote URL and point upstream at it after the rename.
     upstream_url = _origin_url(project_root)
@@ -120,6 +216,21 @@ def create_sandbox(project_root: Path, project_name: str) -> Path:
     )
     _run(["git", "remote", "add", "origin", str(bare)], cwd=sandbox_path)
     _run(["git", "checkout", "-b", f"sandbox/{sandbox_id}"], cwd=sandbox_path)
+
+    # Written before mise: even a failed tool install leaves a resumable
+    # sandbox with its base recorded.
+    stamp = _now_iso()
+    write_sandbox_meta(
+        sandbox_path,
+        SandboxMeta(
+            project=project_name,
+            project_root=str(project_root.resolve()),
+            base_sha=base_sha,
+            base_ref=base_ref,
+            created_at=stamp,
+            last_used_at=stamp,
+        ),
+    )
 
     has_version_config = (
         (project_root / ".tool-versions").exists() or (project_root / "mise.toml").exists()

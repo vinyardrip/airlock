@@ -20,8 +20,8 @@ One-page map of why `airlock` is built the way it is. For daily usage see
 
 ## Process boundary: guarded subshell, not a daemon
 
-`airlock enter` is a plain subshell (the user's `$SHELL`) launched in the
-sandbox with:
+`airlock enter` (and `airlock resume` for an existing sandbox) is a plain
+subshell (the user's `$SHELL`) launched in the sandbox with:
 
 - `AIRLOCK_ACTIVE=1`, `AIRLOCK_MAIN=<project root>`, `AIRLOCK_SANDBOX`,
   `AIRLOCK_BASE_SHA`, `AIRLOCK_BASE_REF` and `AIRLOCK_VERSION` — the reliable
@@ -33,7 +33,11 @@ sandbox with:
   home-shell prompt is never touched. mise is activated by the shim itself.
 
 There is no daemon and no lock file. "Pausing" is simply leaving the subshell —
-the sandbox directory keeps all work, committed or not.
+the sandbox directory keeps all work, committed or not. `.git/airlock.json`
+records the main project root, the clone-time base commit and `last_used_at`,
+so `airlock resume` rebuilds the identical environment without dirtying the
+work tree. Sandboxes created before this metadata existed fall back to
+inferring the main project from the current directory.
 
 ## The git wrapper (`airlock/bin/git` + `airlock/git_wrapper.py`)
 

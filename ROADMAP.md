@@ -18,10 +18,6 @@ The sandbox backlog below is separate from the proposed runtime stands; see
 - **Single-binary distribution** — PyInstaller build so a machine needs
   neither a Python setup nor a repo checkout; updates would become "replace
   the binary" instead of `git pull`.
-- **`airlock resume`** — re-enter an existing sandbox with the full guarded
-  environment. Today pausing and resuming via a plain `cd` works, but the
-  interactive git wrapper is not on `PATH` outside the `airlock enter`
-  session.
 - **Sandbox metadata in `airlock list`** — last-used timestamps and a marker
   for "branch already merged" to make `clean` decisions easier.
 - **Deferred validation: `vite-bridge`** — the pnpm/node cycle was skipped for

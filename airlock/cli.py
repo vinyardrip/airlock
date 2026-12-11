@@ -15,8 +15,15 @@ from airlock.registry import (
     list_sandboxes,
     resolve_sandbox,
 )
-from airlock.sandbox import SandboxError, create_sandbox, parse_sandbox_name
-from airlock.shell import base_info, sandbox_zdotdir
+from airlock.sandbox import (
+    SandboxError,
+    create_sandbox,
+    parse_sandbox_name,
+    read_sandbox_meta,
+    sandbox_root,
+    touch_sandbox_meta,
+)
+from airlock.shell import sandbox_zdotdir
 from airlock.stands.cli import add_stand_parser, cmd_stand
 from airlock.versioning import (
     VersioningError,
@@ -83,32 +90,66 @@ def cmd_enter(name: str | None) -> int:
             print("[i] Aborted.", file=sys.stderr)
             return 1
 
-    # Captured before the clone: the base commit and branch the sandbox is
-    # derived from. The shim uses them to report when the main copy advances.
-    base_sha, base_ref = base_info(root)
-
     try:
         sandbox_path = create_sandbox(root, root.name)
     except SandboxError as e:
         print(f"[err] Sandbox creation failed: {e}", file=sys.stderr)
         return 1
 
+    meta = read_sandbox_meta(sandbox_path)
     print(f"[i] Project: {root.name}")
     print(f"[i] Sandbox: {sandbox_path}")
     print(f"[i] Branch: {_sandbox_branch(sandbox_path, root.name)}")
-    print("[i] Entering subshell. Type 'exit' to return.")
+    return _enter_sandbox(
+        sandbox_path,
+        project=root.name,
+        project_root=root,
+        base_sha=meta.base_sha if meta else "",
+        base_ref=meta.base_ref if meta else "HEAD",
+    )
 
+
+def _infer_project_root(project: str) -> Path | None:
+    """Best-effort main-root recovery for sandboxes created before metadata.
+
+    Only the current project counts: resuming from inside a sandbox or from
+    an unrelated project must not silently point AIRLOCK_MAIN at the wrong
+    repository.
+    """
+    root = detect_project_root()
+    if root is None:
+        return None
+    try:
+        if root.is_relative_to(sandbox_root().resolve()):
+            return None
+    except OSError:
+        return None
+    return root if root.name == project else None
+
+
+def _enter_sandbox(
+    sandbox_path: Path,
+    *,
+    project: str,
+    project_root: Path | None,
+    base_sha: str,
+    base_ref: str,
+) -> int:
+    """Open the guarded subshell inside an existing sandbox."""
     env = os.environ.copy()
     env["AIRLOCK_ACTIVE"] = "1"
-    env["AIRLOCK_MAIN"] = str(root)
+    if project_root is not None:
+        env["AIRLOCK_MAIN"] = str(project_root)
     env["AIRLOCK_SANDBOX"] = _sandbox_id(sandbox_path)
     env["AIRLOCK_BASE_SHA"] = base_sha
     env["AIRLOCK_BASE_REF"] = base_ref
     env["AIRLOCK_VERSION"] = __version__
-    env["PS1"] = f"(airlock:{root.name}) \\w $ "
+    env["PS1"] = f"(airlock:{project}) \\w $ "
     # Guarded git wrapper (Task 1.4): shadow `git` inside the sandbox so the
     # push/checkout/config guardrails apply before the real git runs.
     env["PATH"] = f"{wrapper_bin_dir()}{os.pathsep}{env.get('PATH', '')}"
+
+    print("[i] Entering subshell. Type 'exit' to return.")
 
     shell = env.get("SHELL", "/bin/bash")
     # Only env + ZDOTDIR: no wrapper around the shell command. The shim is
@@ -118,6 +159,46 @@ def cmd_enter(name: str | None) -> int:
 
     print("[i] Exited sandbox.")
     return 0
+
+
+def cmd_resume(name: str | None) -> int:
+    """Re-enter an existing sandbox with the full guarded environment."""
+    selected = resolve_sandbox(name, current_project=_current_project_name())
+    if selected is None:
+        return 1
+    sandbox_path = sandbox_root() / selected.name
+
+    meta = read_sandbox_meta(sandbox_path)
+    if meta is not None:
+        project_root: Path | None = Path(meta.project_root)
+        base_sha, base_ref = meta.base_sha, meta.base_ref
+        if not project_root.is_dir():
+            print(
+                f"[!] Main project is gone: {project_root}; "
+                "the base marker is unavailable.",
+                file=sys.stderr,
+            )
+            project_root = None
+    else:
+        project_root = _infer_project_root(selected.project)
+        base_sha, base_ref = "", "HEAD"
+        if project_root is None:
+            print(
+                f"[!] No metadata for {selected.name} (created before resume "
+                "support); the main-copy base marker is unavailable.",
+                file=sys.stderr,
+            )
+
+    touch_sandbox_meta(sandbox_path)
+    print(f"[i] Resuming sandbox: {sandbox_path}")
+    print(f"[i] Branch: {selected.branch}")
+    return _enter_sandbox(
+        sandbox_path,
+        project=selected.project,
+        project_root=project_root,
+        base_sha=base_sha,
+        base_ref=base_ref,
+    )
 
 
 def _current_project_name() -> str | None:
@@ -208,6 +289,9 @@ def main() -> int:
     enter = subparsers.add_parser("enter", help="Enter an isolated sandbox for the current project")
     enter.add_argument("name", nargs="?", help="Project name (optional)")
 
+    resume = subparsers.add_parser("resume", help="Re-enter an existing sandbox")
+    resume.add_argument("sandbox", nargs="?", help="Sandbox name or partial id (omit to pick)")
+
     merge = subparsers.add_parser("merge", help="Merge a sandbox branch into the main project")
     merge.add_argument("sandbox", nargs="?", help="Sandbox name or partial id (omit to pick)")
 
@@ -251,6 +335,8 @@ def main() -> int:
 
     if args.command == "enter":
         return cmd_enter(args.name)
+    if args.command == "resume":
+        return cmd_resume(args.sandbox)
     if args.command == "merge":
         return cmd_merge(args.sandbox)
     if args.command == "list":

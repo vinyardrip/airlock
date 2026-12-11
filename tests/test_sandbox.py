@@ -14,10 +14,13 @@ import pytest
 import airlock.sandbox as sandbox_mod
 from airlock.sandbox import (
     SandboxError,
+    SandboxMeta,
     bare_remote_path,
     create_sandbox,
     new_sandbox_id,
+    read_sandbox_meta,
     sandbox_root,
+    touch_sandbox_meta,
 )
 
 PROJECT_NAME = "fakeproj"
@@ -169,3 +172,50 @@ def test_sandbox_error_on_command_failure(fake_home, tmp_path, monkeypatch):
 
     assert "boom: simulated failure" in str(excinfo.value)
     assert "git init --bare" in str(excinfo.value)
+
+
+# --- metadata ---------------------------------------------------------------------
+
+
+def test_create_sandbox_records_base_and_project(fake_home, fake_mise, tmp_path):
+    project = _init_project(tmp_path / PROJECT_NAME)
+
+    sandbox = create_sandbox(project, PROJECT_NAME)
+
+    meta = read_sandbox_meta(sandbox)
+    assert isinstance(meta, SandboxMeta)
+    assert meta.project == PROJECT_NAME
+    assert meta.project_root == str(project.resolve())
+    assert meta.base_sha == _git("rev-parse", "--short", "HEAD", cwd=project)
+    assert meta.base_ref == _git("rev-parse", "--abbrev-ref", "HEAD", cwd=project)
+    assert meta.created_at and meta.created_at == meta.last_used_at
+    # Metadata lives in .git, so the work tree stays clean.
+    assert _git("status", "--porcelain", cwd=sandbox) == ""
+
+
+def test_touch_refreshes_last_used_only(fake_home, fake_mise, tmp_path, monkeypatch):
+    project = _init_project(tmp_path / PROJECT_NAME)
+    sandbox = create_sandbox(project, PROJECT_NAME)
+    before = read_sandbox_meta(sandbox)
+
+    monkeypatch.setattr(sandbox_mod, "_now_iso", lambda: "2030-01-01T00:00:00+00:00")
+    assert touch_sandbox_meta(sandbox) is True
+
+    after = read_sandbox_meta(sandbox)
+    assert after.last_used_at == "2030-01-01T00:00:00+00:00"
+    assert after.created_at == before.created_at
+    assert after.base_sha == before.base_sha
+    assert after.base_ref == before.base_ref
+
+
+def test_corrupt_or_missing_metadata_is_tolerated(fake_home, fake_mise, tmp_path):
+    project = _init_project(tmp_path / PROJECT_NAME)
+    sandbox = create_sandbox(project, PROJECT_NAME)
+    meta_file = sandbox / ".git" / "airlock.json"
+
+    meta_file.write_text("not json\n", encoding="utf-8")
+    assert read_sandbox_meta(sandbox) is None
+    assert touch_sandbox_meta(sandbox) is False
+
+    meta_file.unlink()
+    assert read_sandbox_meta(sandbox) is None
