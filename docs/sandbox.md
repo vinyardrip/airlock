@@ -82,7 +82,7 @@ git push
 | `airlock enter` | Клон в `~/sandboxes/<проект>_<id>`, bare-remote, guarded-подоболочка |
 | `airlock resume [<id>]` | Вернуться в существующую песочницу с той же защитой |
 | `airlock merge [<id>]` | Слить ветку песочницы (просмотр + y/N) |
-| `airlock list` | Все песочницы, новые сверху |
+| `airlock list` | Все песочницы, новые сверху: создана, последний вход, ветка, статус, merged |
 | `airlock clean [<id>]` | Удалить песочницу (`--force` — обход проверок, не подтверждения) |
 | `airlock check` | Закреплённые версии против `mise latest`: `[ok]` / `[behind]` / `[OUTDATED]` / `[MISSING]` |
 | `airlock update <tool>` | Внутри песочницы: пин на `mise latest`, переустановка, прогон тестов |

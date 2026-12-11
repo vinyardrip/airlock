@@ -212,7 +212,9 @@ Choosing an older entry asks for an extra confirmation:
 ```
 
 A partial id works too: `airlock merge 003629`. `airlock list` uses the same
-newest-first order and adds a `Created` column (`2026-11-19 04:21`).
+newest-first order and adds `Created`, `Used` and `Merged` columns
+(`2026-11-19 04:21`, last entry into the sandbox, and whether the branch is
+already in main).
 
 ## Command reference
 
@@ -221,7 +223,7 @@ newest-first order and adds a `Created` column (`2026-11-19 04:21`).
 | `airlock enter` | Clone the current project into `~/sandboxes/<project>_<id>`, set up the bare remote, open a guarded subshell. |
 | `airlock resume [<id>]` | Re-enter an existing sandbox with the same guarded environment (wrapper on `PATH`, `AIRLOCK_*` markers, prompt shim). |
 | `airlock merge [<id>]` | Push the sandbox branch, show the version-config diff separately, confirm (y/N), merge into the main repo; runs `mise install` if version configs changed. |
-| `airlock list` | All sandboxes (newest first) with project, id, creation date, branch and clean/dirty status. |
+| `airlock list` | All sandboxes (newest first) with project, id, creation date, last-used time, branch, clean/dirty status and whether the sandbox's own commits are already in main. |
 | `airlock clean [<id>]` | Delete a sandbox; refuses when the tree is dirty or commits are unpushed (`--force` bypasses the checks but still asks to type `yes`). |
 | `airlock check` | Compare pinned tool versions with `mise latest`; flags outdated pins and tools used by the project but not pinned. |
 | `airlock update <tool>` | Inside a sandbox only: bump a pinned tool to `mise latest`, run `mise install`, run the project's tests. |

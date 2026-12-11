@@ -8,6 +8,7 @@ import io
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -21,7 +22,7 @@ from airlock.registry import (
     format_sandbox_table,
     list_sandboxes,
 )
-from airlock.sandbox import create_sandbox, parse_sandbox_name
+from airlock.sandbox import create_sandbox, parse_sandbox_name, touch_sandbox_meta
 
 PROJECT_NAME = "listproj"
 
@@ -82,6 +83,8 @@ def test_list_shows_clean_sandbox(project_with_sandbox):
     assert info.id == sandbox.name[len(PROJECT_NAME) + 1 :]
     assert info.branch == f"sandbox/{info.id}"
     assert info.status == "[clean]"  # fresh clone has a clean tree
+    assert info.merged == "-"  # no commits of its own yet
+    assert info.last_used != "-"
 
 
 def test_list_marks_dirty_sandboxes(project_with_sandbox):
@@ -91,6 +94,53 @@ def test_list_marks_dirty_sandboxes(project_with_sandbox):
     infos, _ = list_sandboxes()
 
     assert infos[0].status == "[dirty]"
+
+
+def test_list_marks_unmerged_sandbox_commits(project_with_sandbox):
+    main, sandbox = project_with_sandbox
+    (sandbox / "code.py").write_text("print('v2')\n")
+
+    _commit_all(sandbox, "sandbox change")
+
+    infos, _ = list_sandboxes()
+    assert infos[0].merged == "no"
+
+    # Fast-forward main to the sandbox tip: the same commits are now merged.
+    branch = f"sandbox/{parse_sandbox_name(sandbox.name)[1]}"
+    _git("fetch", str(sandbox), branch, cwd=main)
+    _git("merge", "--ff-only", "FETCH_HEAD", cwd=main)
+
+    infos, _ = list_sandboxes()
+    assert infos[0].merged == "yes"
+
+
+def test_list_refreshes_last_used(project_with_sandbox, monkeypatch):
+    _, sandbox = project_with_sandbox
+    first = list_sandboxes()[0][0]
+    assert first.last_used != "-"
+
+    monkeypatch.setattr(sandbox_mod, "_now_iso", lambda: "2031-02-03T04:05:06+00:00")
+    assert touch_sandbox_meta(sandbox) is True
+
+    info = list_sandboxes()[0][0]
+    expected = (
+        datetime.fromisoformat("2031-02-03T04:05:06+00:00")
+        .astimezone()
+        .strftime("%Y-%m-%d %H:%M")
+    )
+    assert info.last_used == expected
+    assert info.created != expected
+
+
+def test_list_without_metadata_uses_placeholders(fake_home):
+    old = fake_home / "sandboxes" / "oldproj_20260101_000000"
+    (old / ".git").mkdir(parents=True)
+
+    infos, skipped = list_sandboxes()
+
+    assert skipped == 0
+    assert infos[0].last_used == "-"
+    assert infos[0].merged == "-"
 
 
 def test_list_sorts_by_project_and_skips_foreign_entries(project_with_sandbox, fake_home):
@@ -130,22 +180,43 @@ def test_list_is_sorted_newest_first_with_readable_created(fake_home, tmp_path, 
     assert [info.created for info in infos] == ["2026-11-19 04:21", "2026-11-07 00:36"]
 
 
-def test_format_table_headers_and_alignment(project_with_sandbox):
+def test_format_table_headers_and_alignment(project_with_sandbox, monkeypatch):
     _, sandbox = project_with_sandbox
+    monkeypatch.setattr(sandbox_mod, "_now_iso", lambda: "2031-02-03T04:05:06+00:00")
+    touch_sandbox_meta(sandbox)
+    (sandbox / "code.py").write_text("print('v2')\n")
+    _commit_all(sandbox, "sandbox change")
     infos, _ = list_sandboxes()
 
     lines = format_sandbox_table(infos).splitlines()
 
-    assert lines[0].split() == ["Project", "ID", "Created", "Branch", "Status"]
+    assert lines[0].split() == [
+        "Project",
+        "ID",
+        "Created",
+        "Used",
+        "Branch",
+        "Status",
+        "Merged",
+    ]
     assert set(lines[1]) <= {"-", " "} and "---" in lines[1]
     # Every row's columns start at the same offsets as the header's.
     header_cols = [
-        lines[0].index(h) for h in ("Project", "ID", "Created", "Branch", "Status")
+        lines[0].index(h)
+        for h in ("Project", "ID", "Created", "Used", "Branch", "Status", "Merged")
     ]
     info = infos[0]
     row_cols = [
         lines[2].index(c)
-        for c in (info.project, info.id, info.created, info.branch, info.status)
+        for c in (
+            info.project,
+            info.id,
+            info.created,
+            info.last_used,
+            info.branch,
+            info.status,
+            info.merged,
+        )
     ]
     assert row_cols == header_cols
 
@@ -153,7 +224,15 @@ def test_format_table_headers_and_alignment(project_with_sandbox):
 def test_format_table_with_no_rows():
     table = format_sandbox_table([])
 
-    assert table.splitlines()[0].split() == ["Project", "ID", "Created", "Branch", "Status"]
+    assert table.splitlines()[0].split() == [
+        "Project",
+        "ID",
+        "Created",
+        "Used",
+        "Branch",
+        "Status",
+        "Merged",
+    ]
 
 
 def test_cmd_list_prints_table(project_with_sandbox, capsys):
@@ -163,6 +242,7 @@ def test_cmd_list_prints_table(project_with_sandbox, capsys):
     out = capsys.readouterr().out
     assert "Project" in out and "ID" in out and "Branch" in out and "Status" in out
     assert "Created" in out
+    assert "Used" in out and "Merged" in out
     assert "[clean]" in out
 
 

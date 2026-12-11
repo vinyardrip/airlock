@@ -1,8 +1,9 @@
 """Sandbox listing, selection and removal (Task 1.6 + smart selection).
 
 `airlock list` — every sandbox under <home>/sandboxes/ as an aligned table
-(Project, ID, Created, Branch, Status), newest first, where Status is [clean]
-or [dirty].
+(Project, ID, Created, Used, Branch, Status, Merged), newest first, where
+Status is [clean] or [dirty] and Merged says whether the sandbox's own
+commits are already in the main project's history.
 
 `airlock clean <project>_<id>` — deletes the sandbox directory, refusing
 while the tree is dirty or the sandbox branch has commits not pushed to the
@@ -26,7 +27,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from airlock.sandbox import SandboxError, parse_sandbox_name, sandbox_root
+from airlock.sandbox import (
+    SandboxError,
+    SandboxMeta,
+    parse_sandbox_name,
+    read_sandbox_meta,
+    sandbox_root,
+)
 
 __all__ = [
     "CleanError",
@@ -52,6 +59,8 @@ class SandboxInfo(NamedTuple):
     branch: str
     status: str  # "[clean]" / "[dirty]" / "[no-git]"
     created: str = ""  # human-readable "YYYY-MM-DD HH:MM" from the id
+    last_used: str = "-"  # from .git/airlock.json, or "-" when unknown
+    merged: str = "-"  # "yes" / "no" / "-" (cannot determine)
 
 
 def _created_label(sandbox_id: str) -> str:
@@ -60,6 +69,19 @@ def _created_label(sandbox_id: str) -> str:
         return datetime.strptime(sandbox_id, _ID_FORMAT).strftime("%Y-%m-%d %H:%M")
     except ValueError:
         return "unknown"
+
+
+def _stamp_label(value: str) -> str:
+    """Format an ISO timestamp from sandbox metadata in local time; "-" if absent."""
+    if not value:
+        return "-"
+    try:
+        stamp = datetime.fromisoformat(value)
+    except ValueError:
+        return "-"
+    if stamp.tzinfo is not None:
+        stamp = stamp.astimezone()
+    return stamp.strftime("%Y-%m-%d %H:%M")
 
 
 def _sort_key(info: SandboxInfo) -> tuple[str, float, str]:
@@ -97,6 +119,35 @@ def _probe_sandbox(sandbox: Path) -> tuple[str, str]:
     return branch, status
 
 
+def _merged_state(sandbox: Path, sandbox_id: str, meta: SandboxMeta | None) -> str:
+    """Whether commits made in the sandbox are already in main's history.
+
+    "yes" — the sandbox branch has commits beyond the clone-time base and all
+    of them are reachable from main HEAD; "no" — it has commits main does not
+    have; "-" — no metadata, a missing branch/main project, or no commits of
+    its own (a fresh sandbox has nothing to merge).
+    """
+    if meta is None:
+        return "-"
+    tip = _git_out(
+        ["rev-parse", "--verify", "--quiet", f"refs/heads/sandbox/{sandbox_id}"],
+        sandbox,
+    )
+    if not tip or (meta.base_sha and tip.startswith(meta.base_sha)):
+        return "-"
+    main = Path(meta.project_root)
+    if not main.is_dir():
+        return "-"
+    if _run(["git", "cat-file", "-e", f"{tip}^{{commit}}"], main).returncode != 0:
+        return "no"  # main never received the commit
+    state = _run(["git", "merge-base", "--is-ancestor", tip, "HEAD"], main)
+    if state.returncode == 0:
+        return "yes"
+    if state.returncode == 1:
+        return "no"
+    return "-"
+
+
 def list_sandboxes(home: Path | None = None) -> tuple[list[SandboxInfo], int]:
     """All sandboxes under the sandboxes root, plus the skipped-entry count."""
     infos: list[SandboxInfo] = []
@@ -111,12 +162,20 @@ def list_sandboxes(home: Path | None = None) -> tuple[list[SandboxInfo], int]:
             skipped += 1
             continue
         branch, status = _probe_sandbox(entry)
+        meta = read_sandbox_meta(entry)
         # Display the id as it appears in the directory name (counter
         # included), so same-second sandboxes remain distinguishable.
         display_id = entry.name[len(project) + 1 :]
         infos.append(
             SandboxInfo(
-                entry.name, project, display_id, branch, status, _created_label(_sandbox_id)
+                entry.name,
+                project,
+                display_id,
+                branch,
+                status,
+                _created_label(_sandbox_id),
+                _stamp_label(meta.last_used_at) if meta else "-",
+                _merged_state(entry, _sandbox_id, meta),
             )
         )
     infos.sort(key=_sort_key)
@@ -124,10 +183,19 @@ def list_sandboxes(home: Path | None = None) -> tuple[list[SandboxInfo], int]:
 
 
 def format_sandbox_table(infos: list[SandboxInfo]) -> str:
-    """Aligned table with headers Project, ID, Created, Branch, Status."""
-    headers = ("Project", "ID", "Created", "Branch", "Status")
+    """Aligned table: Project, ID, Created, Used, Branch, Status, Merged."""
+    headers = ("Project", "ID", "Created", "Used", "Branch", "Status", "Merged")
     rows = [
-        (info.project, info.id, info.created, info.branch, info.status) for info in infos
+        (
+            info.project,
+            info.id,
+            info.created,
+            info.last_used,
+            info.branch,
+            info.status,
+            info.merged,
+        )
+        for info in infos
     ]
     widths = [
         max([len(header), *[len(row[col]) for row in rows]])

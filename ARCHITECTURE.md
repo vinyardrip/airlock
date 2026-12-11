@@ -73,12 +73,13 @@ replaced by an explicit behind-main warning plus its own confirmation. If
 runtime configs (`.tool-versions`, `mise.toml`) changed, `mise install` runs —
 best effort: a missing or failing mise is a warning, never a failed merge.
 
-Sandbox lists (`list` and the `merge`/`clean` picker) are ordered newest first
-by the timestamp encoded in the sandbox id. The picker keeps entry 1 as the
-default (the newest sandbox) and annotates every entry with its state and HEAD
-commit — short hash, exact tag when present, truncated subject and creation
-date — so the merge target is explicit. Choosing an older entry still requires
-an extra confirmation.
+Sandbox lists (`list` and the `merge`/`clean`/`resume` picker) are ordered
+newest first by the timestamp encoded in the sandbox id. The picker keeps entry
+1 as the default (the newest sandbox) and annotates every entry with its state
+and HEAD commit — short hash, exact tag when present, truncated subject and
+creation date — so the target is explicit. `airlock list` also shows the
+last-used time and whether the sandbox branch is already merged into main.
+Choosing an older entry still requires an extra confirmation.
 
 Publishing is deliberately not part of the merge: sandboxes cannot push to
 GitHub, so the reviewed main tree is the only place a `git push` can originate.

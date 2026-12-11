@@ -18,8 +18,6 @@ The sandbox backlog below is separate from the proposed runtime stands; see
 - **Single-binary distribution** — PyInstaller build so a machine needs
   neither a Python setup nor a repo checkout; updates would become "replace
   the binary" instead of `git pull`.
-- **Sandbox metadata in `airlock list`** — last-used timestamps and a marker
-  for "branch already merged" to make `clean` decisions easier.
 - **Deferred validation: `vite-bridge`** — the pnpm/node cycle was skipped for
   time; the tool has proven itself on Python, Bash and PHP stacks, and the
   merge/clean paths are stack-agnostic. Revisit before declaring node stacks
