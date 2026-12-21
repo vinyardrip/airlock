@@ -121,7 +121,7 @@
 - Sequential rollout: fully validate one project before starting the next.
 - Never touch client/customer directories (`cpukomplekt`, `steptec`, `evakuatori`) — allowlist only the four named tools.
 
-  - Map current repo locations and test setups for `dpx`, `vite-bridge`, `vite-njk-trace`, `njk-frontmatter`.
+  - Map current repo locations and test setups for `dpx`, `vite-bridge-boilerplate`, `vite-njk-trace`, `vite-plugin-njk-frontmatter`.
   - Identify any split-brain repos among them (same as Phase 3 for `ck`).
 
   - `airlock enter` → tests → `airlock exit --merge`.
