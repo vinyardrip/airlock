@@ -1,6 +1,8 @@
 """Tests for airlock.stands.runner: subprocess execution, timeout, run log,
 env allowlist."""
 
+import os
+
 import pytest
 
 from airlock.stands.models import BackendError, StandInstance, StandProfile, StandState
@@ -150,3 +152,125 @@ def test_build_env_inherited_variables_dont_leak(tmp_path, monkeypatch):
     monkeypatch.setenv("SOME_RANDOM_VAR", "leak?")
     env = build_env(_profile(), _instance(tmp_path), tmp_path)
     assert "SOME_RANDOM_VAR" not in env
+
+
+# --- mise shims under the stand-local HOME ------------------------------------------
+
+
+def test_build_env_trusts_real_mise_config(tmp_path, fake_home):
+    mise_config = fake_home / ".config" / "mise"
+    mise_config.mkdir(parents=True)
+    env = build_env(_profile(), _instance(tmp_path), tmp_path)
+    paths = env["MISE_TRUSTED_CONFIG_PATHS"].split(os.pathsep)
+    assert str(mise_config) in paths
+    assert env["HOME"] == str(tmp_path / "home")
+
+
+def test_build_env_mise_env_absent_without_mise_config(tmp_path):
+    env = build_env(_profile(), _instance(tmp_path), tmp_path)
+    assert "MISE_TRUSTED_CONFIG_PATHS" not in env
+    assert "MISE_DATA_DIR" not in env
+
+
+def test_build_env_merges_existing_mise_trusted_paths(tmp_path, fake_home, monkeypatch):
+    mise_config = fake_home / ".config" / "mise"
+    mise_config.mkdir(parents=True)
+    monkeypatch.setenv("MISE_TRUSTED_CONFIG_PATHS", "/opt/custom/mise")
+    env = build_env(_profile(), _instance(tmp_path), tmp_path)
+    paths = env["MISE_TRUSTED_CONFIG_PATHS"].split(os.pathsep)
+    assert "/opt/custom/mise" in paths
+    assert str(mise_config) in paths
+
+
+def test_build_env_respects_xdg_mise_dirs(tmp_path, fake_home, monkeypatch):
+    xdg_config = fake_home / "xdg-config"
+    xdg_data = fake_home / "xdg-data"
+    (xdg_config / "mise").mkdir(parents=True)
+    (xdg_data / "mise").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_config))
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+    env = build_env(_profile(), _instance(tmp_path), tmp_path)
+    assert str(xdg_config / "mise") in env["MISE_TRUSTED_CONFIG_PATHS"].split(os.pathsep)
+    assert env["MISE_DATA_DIR"] == str(xdg_data / "mise")
+
+
+def test_build_env_shares_mise_data_dir(tmp_path, fake_home):
+    data = fake_home / ".local" / "share" / "mise"
+    data.mkdir(parents=True)
+    env = build_env(_profile(), _instance(tmp_path), tmp_path)
+    assert env["MISE_DATA_DIR"] == str(data)
+
+
+def test_build_env_profile_env_overrides_mise(tmp_path, fake_home):
+    (fake_home / ".config" / "mise").mkdir(parents=True)
+    env = build_env(
+        _profile(test_env={"MISE_TRUSTED_CONFIG_PATHS": "/explicit"}),
+        _instance(tmp_path),
+        tmp_path,
+    )
+    assert env["MISE_TRUSTED_CONFIG_PATHS"] == "/explicit"
+
+
+def test_mise_shim_fails_without_trust_and_works_with_stand_env(
+    tmp_path, fake_home, monkeypatch
+):
+    """Break-simulation: a mise shim rejects the stand-local HOME.
+
+    The shim reproduces the real failure ("Config files ... are not trusted")
+    unless the stand env carries MISE_TRUSTED_CONFIG_PATHS and MISE_DATA_DIR.
+    """
+    from airlock.stands.profiles import resolve_profile
+
+    mise_config = fake_home / ".config" / "mise"
+    mise_config.mkdir(parents=True)
+    data = fake_home / ".local" / "share" / "mise"
+    data.mkdir(parents=True)
+
+    shim_dir = tmp_path / "shims"
+    shim_dir.mkdir()
+    shim = shim_dir / "node"
+    shim.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ -z "$MISE_TRUSTED_CONFIG_PATHS" ]; then\n'
+        f'  echo "mise ERROR Config files in {mise_config} are not trusted." >&2\n'
+        "  exit 1\n"
+        "fi\n"
+        f'if [ "$MISE_DATA_DIR" != "{data}" ]; then\n'
+        '  echo "mise ERROR tools are not installed in the stand home" >&2\n'
+        "  exit 1\n"
+        "fi\n"
+        "echo shim-ok\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", str(shim_dir) + os.pathsep + os.environ.get("PATH", ""))
+    profile = resolve_profile("node")
+    workdir = tmp_path / "stand"
+    (workdir / "home").mkdir(parents=True)
+    (workdir / "logs").mkdir()
+    workdir_bin = workdir / "bin"
+    workdir_bin.mkdir()
+
+    env = build_env(profile, _instance(workdir), workdir)
+    assert env["PATH"].split(os.pathsep)[0] == str(workdir_bin)
+    good = run_command(
+        list(profile.test_command),
+        cwd=workdir,
+        env=env,
+        timeout=30,
+        log_path=workdir / "logs" / "good.log",
+    )
+    assert good.exit_code == 0
+    assert "shim-ok" in good.log_path.read_text(encoding="utf-8")
+
+    # Without the mise support the same command fails — the weak spot this guards.
+    broken_env = {key: value for key, value in env.items() if not key.startswith("MISE_")}
+    bad = run_command(
+        list(profile.test_command),
+        cwd=workdir,
+        env=broken_env,
+        timeout=30,
+        log_path=workdir / "logs" / "bad.log",
+    )
+    assert bad.exit_code == 1
+    assert "not trusted" in bad.log_path.read_text(encoding="utf-8")

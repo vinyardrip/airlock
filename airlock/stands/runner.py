@@ -40,6 +40,56 @@ ALLOWED_ENV = ("PATH", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TZ")
 TIMEOUT_EXIT_CODE = 124  # GNU timeout(1) convention
 
 
+def _real_home() -> Path:
+    """The user's real home directory (the stand rewrites HOME, this does not)."""
+    home = os.environ.get("HOME")
+    return Path(home) if home else Path.home()
+
+
+def _mise_env() -> dict[str, str]:
+    """Mise support for the stand-local HOME.
+
+    `mise` is a hard requirement of airlock and its shims (node, pnpm, ...)
+    live on the invocation PATH. A stand points HOME at its own working
+    directory, but mise resolves the global config from the user's real home
+    while the trust store follows HOME — shims then fail with "Config files
+    ... are not trusted". Passing the real config dirs (read-only) and the
+    user's installed-tools data dir keeps shims working without touching the
+    stand-local HOME for everything else. See docs/troubleshooting.md.
+    """
+    env: dict[str, str] = {}
+    trusted = [
+        part
+        for part in os.environ.get("MISE_TRUSTED_CONFIG_PATHS", "").split(os.pathsep)
+        if part
+    ]
+    candidates: list[Path] = []
+    explicit_config = os.environ.get("MISE_CONFIG_DIR")
+    if explicit_config:
+        candidates.append(Path(explicit_config))
+    xdg_config = os.environ.get("XDG_CONFIG_HOME")
+    if xdg_config:
+        candidates.append(Path(xdg_config) / "mise")
+    candidates.append(_real_home() / ".config" / "mise")
+    for candidate in candidates:
+        if candidate.is_dir() and str(candidate) not in trusted:
+            trusted.append(str(candidate))
+    if trusted:
+        env["MISE_TRUSTED_CONFIG_PATHS"] = os.pathsep.join(trusted)
+
+    data_dir = os.environ.get("MISE_DATA_DIR")
+    if not data_dir:
+        xdg_data = os.environ.get("XDG_DATA_HOME")
+        candidate = (
+            Path(xdg_data) / "mise" if xdg_data else _real_home() / ".local" / "share" / "mise"
+        )
+        if candidate.is_dir():
+            data_dir = str(candidate)
+    if data_dir:
+        env["MISE_DATA_DIR"] = data_dir
+    return env
+
+
 def build_env(
     profile: StandProfile, instance: StandInstance, workdir: Path
 ) -> dict[str, str]:
@@ -52,6 +102,7 @@ def build_env(
     if bin_dir.is_dir():
         path_entries.insert(0, str(bin_dir))
     env["PATH"] = os.pathsep.join(path_entries)
+    env.update(_mise_env())
     env["HOME"] = str(workdir / "home")
     env["AIRLOCK_STAND_ID"] = instance.id
     env["AIRLOCK_STAND_PROFILE"] = instance.profile
