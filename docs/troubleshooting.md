@@ -55,6 +55,17 @@ airlock stand down <id> --force  # убить застрявший бэкенд,
 - `wp-config.php` генерируется DDEV сам — вручную его не создавать.
 - Имя DDEV-проекта уникально на стенд: коллизий портов нет, роутер DDEV
   разруливает имена.
+  
+## mise: «Config files are not trusted» на стенде
+
+Стенд подменяет `HOME` на свой рабочий каталог, а `mise` ищет глобальный
+конфиг в реальном home пользователя — trust-store при этом следует за `HOME`.
+Шимы (`node`, `pnpm`, …) падают с «Config files … are not trusted».
+
+airlock прокидывает в окружение стенда реальные пути: `MISE_TRUSTED_CONFIG_PATHS`
+(`MISE_CONFIG_DIR`, `XDG_CONFIG_HOME/mise`, `~/.config/mise`) и `MISE_DATA_DIR`
+(`MISE_DATA_DIR`, иначе `XDG_DATA_HOME/mise` или `~/.local/share/mise`).
+Stand-local `HOME` при этом не меняется.
 
 ## Песочница: частые случаи
 
