@@ -14,15 +14,17 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 from pathlib import Path
 
 from airlock.stands.backends.base import Backend, run_interactive
 from airlock.stands.models import BackendError, STAGING_ARTIFACTS_DIRNAME, StandInstance
 from airlock.stands.runner import build_env
 
-__all__ = ["LocalBackend", "DEFAULT_EXCLUDES"]
+__all__ = ["LocalBackend", "DEFAULT_EXCLUDES", "rmtree_resilient"]
 
 # Always excluded from source copies; profile `exclude` entries are added on.
+# `.git` stays excluded unless the profile opts in with `[source].include_git = true`.
 DEFAULT_EXCLUDES = (
     ".git",
     "node_modules",
@@ -32,6 +34,65 @@ DEFAULT_EXCLUDES = (
     "playwright-report",
     ".pytest_cache",
 )
+
+
+def rmtree_resilient(path: Path) -> None:
+    """Remove a directory tree, adding owner write/exec bits on PermissionError.
+
+    Source copies can legitimately contain read-only files or directories
+    (e.g. git pack files or immutable attachment stores `dr-xr-xr-x` / `-r--r--r--`).
+    Without making the parent directory writable/executable and the target
+    writable, `shutil.rmtree` raises `PermissionError` and orphans the stand.
+    """
+    def _chmod_and_retry(func, target: str, _exc: BaseException) -> None:
+        target_path = Path(target)
+        parent = target_path.parent
+        try:
+            if parent.exists():
+                parent_mode = parent.stat().st_mode
+                os.chmod(parent, parent_mode | stat.S_IWUSR | stat.S_IXUSR)
+        except OSError:
+            pass
+        try:
+            if target_path.exists() and not target_path.is_symlink():
+                mode = target_path.stat().st_mode
+                extra = stat.S_IWUSR | (stat.S_IXUSR if target_path.is_dir() else 0)
+                os.chmod(target_path, mode | extra)
+        except OSError:
+            pass
+        func(target)
+
+    shutil.rmtree(path, onexc=_chmod_and_retry)
+
+
+def _make_tree_writable(root: Path) -> None:
+    """Ensure copied directories/files have owner write/exec bits.
+
+    `shutil.copytree` preserves source permissions; a read-only directory
+    (`0o555`) or file (`0o444`) from a source repo (e.g. `.zwork/attachments`
+    or `.git/objects/pack`) would otherwise break later copy/write/cleanup.
+    """
+    for dirpath, dirnames, filenames in os.walk(root, topdown=False, followlinks=False):
+        current = Path(dirpath)
+        for name in filenames:
+            entry = current / name
+            if not entry.is_symlink():
+                try:
+                    mode = entry.stat().st_mode
+                    if not (mode & stat.S_IWUSR):
+                        os.chmod(entry, mode | stat.S_IWUSR)
+                except OSError:
+                    pass
+        for name in dirnames:
+            entry = current / name
+            if not entry.is_symlink():
+                try:
+                    mode = entry.stat().st_mode
+                    needed = stat.S_IWUSR | stat.S_IXUSR
+                    if (mode & needed) != needed:
+                        os.chmod(entry, mode | needed)
+                except OSError:
+                    pass
 
 
 class LocalBackend(Backend):
@@ -53,10 +114,22 @@ class LocalBackend(Backend):
     def _copy_source(self, source: Path) -> None:
         if not source.is_dir():
             raise BackendError(f"source.path does not exist or is not a directory: {source}")
-        ignore = shutil.ignore_patterns(*self.profile.source_exclude, *DEFAULT_EXCLUDES)
+        default_excludes = (
+            tuple(e for e in DEFAULT_EXCLUDES if e != ".git")
+            if self.profile.source_include_git
+            else DEFAULT_EXCLUDES
+        )
+        ignore = shutil.ignore_patterns(*self.profile.source_exclude, *default_excludes)
         try:
-            shutil.copytree(source, self.workdir, ignore=ignore, dirs_exist_ok=True)
-        except OSError as exc:
+            shutil.copytree(
+                source,
+                self.workdir,
+                ignore=ignore,
+                symlinks=True,
+                dirs_exist_ok=True,
+            )
+            _make_tree_writable(self.workdir)
+        except (OSError, shutil.Error) as exc:
             raise BackendError(f"cannot copy source {source} into the stand: {exc}") from exc
 
     def start(self) -> None:

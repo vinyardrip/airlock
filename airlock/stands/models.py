@@ -145,10 +145,13 @@ class StandProfile:
     env_passthrough: tuple[str, ...] = ()
     origin: Path | None = None
     source_plugins: tuple[Path, ...] = ()
+    source_include_git: bool = False
     fixture: FixtureSpec | None = None
     artifact_paths: tuple[str, ...] = ()
     dump_db: str = "never"  # "always" | "on-failure" | "never"
     ddev_php: str | None = None  # optional [backend.ddev].php override
+    ddev_project_type: str = "wordpress"  # [backend.ddev].project_type (or cms alias)
+    ddev_docroot: str = ""  # [backend.ddev].docroot (empty = project root)
 
 
 @dataclass

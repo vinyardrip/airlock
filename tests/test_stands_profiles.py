@@ -114,6 +114,43 @@ def test_backend_ddev_php_is_parsed(tmp_path):
     )
     profile = load_profile_file(_write_profile(tmp_path, body))
     assert profile.ddev_php == "8.5"
+    assert profile.ddev_project_type == "wordpress"
+    assert profile.ddev_docroot == ""
+
+
+def test_backend_ddev_project_type_and_docroot_defaults(tmp_path):
+    laravel = load_profile_file(
+        _write_profile(
+            tmp_path,
+            '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nproject_type = "laravel"\n\n'
+            '[test]\ncommand = ["true"]\n',
+            name="lara.toml",
+        )
+    )
+    assert laravel.ddev_project_type == "laravel"
+    assert laravel.ddev_docroot == "public"
+
+    drupal = load_profile_file(
+        _write_profile(
+            tmp_path,
+            '[stand]\nbackend = "ddev"\n\n[backend.ddev]\ncms = "drupal11"\ndocroot = "htdocs/"\n\n'
+            '[test]\ncommand = ["true"]\n',
+            name="drupal.toml",
+        )
+    )
+    assert drupal.ddev_project_type == "drupal11"
+    assert drupal.ddev_docroot == "htdocs"
+
+    opencart = load_profile_file(
+        _write_profile(
+            tmp_path,
+            '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nproject_type = "opencart"\n\n'
+            '[test]\ncommand = ["true"]\n',
+            name="oc.toml",
+        )
+    )
+    assert opencart.ddev_project_type == "opencart"
+    assert opencart.ddev_docroot == ""
 
 
 def test_relative_source_resolves_against_cwd(tmp_path, monkeypatch):
@@ -187,6 +224,15 @@ def test_home_relative_source_expands(tmp_path, monkeypatch):
         '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nphp = "8.5.1"\n\n[test]\ncommand = ["true"]\n',
         # ddev overrides require the ddev backend
         '[stand]\nbackend = "local"\n\n[backend.ddev]\nphp = "8.5"\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "local"\n\n[backend.ddev]\nproject_type = "laravel"\n\n[test]\ncommand = ["true"]\n',
+        # invalid ddev project_type / cms mismatch / unsafe docroot
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nproject_type = "rails"\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nproject_type = "laravel"\ncms = "joomla"\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\ndocroot = "../outside"\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\ndocroot = "/var/www"\n\n[test]\ncommand = ["true"]\n',
+        # source.plugins and [fixture] require WordPress project_type
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nproject_type = "laravel"\n\n[source]\nplugins = ["/tmp/p"]\n\n[test]\ncommand = ["true"]\n',
+        '[stand]\nbackend = "ddev"\n\n[backend.ddev]\nproject_type = "laravel"\n\n[fixture]\ndb = "x.sql.gz"\n\n[test]\ncommand = ["true"]\n',
     ],
 )
 def test_invalid_profiles_rejected(tmp_path, body):
@@ -356,6 +402,45 @@ def test_available_names_includes_user_and_project(tmp_path, monkeypatch):
     )
 
     assert {"bash", "mine", "shared"} <= set(names)
+
+
+def test_include_git_default_and_validation(tmp_path):
+    minimal = load_profile_file(_write_profile(tmp_path, MINIMAL))
+    assert minimal.source_include_git is False
+
+    enabled = load_profile_file(
+        _write_profile(
+            tmp_path,
+            '[stand]\nbackend = "local"\n\n[source]\ninclude_git = true\n\n[test]\ncommand = ["true"]\n',
+            name="with_git.toml",
+        )
+    )
+    assert enabled.source_include_git is True
+
+    bad = _write_profile(
+        tmp_path,
+        '[stand]\nbackend = "local"\n\n[source]\ninclude_git = "yes"\n\n[test]\ncommand = ["true"]\n',
+        name="bad_git.toml",
+    )
+    with pytest.raises(ProfileError, match="source.include_git must be a boolean"):
+        load_profile_file(bad)
+
+
+def test_include_git_merges_across_layers(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (user_dir := home / ".config" / "airlock" / "stands").mkdir(parents=True)
+    (user_dir / "bash.toml").write_text(
+        "[source]\ninclude_git = true\n", encoding="utf-8"
+    )
+    project = tmp_path / "proj"
+    (proj_dir := project / ".airlock" / "stands").mkdir(parents=True)
+    (proj_dir / "bash.toml").write_text(
+        "[source]\ninclude_git = false\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("HOME", str(home))
+
+    assert resolve_profile("bash", project_root=tmp_path / "absent").source_include_git is True
+    assert resolve_profile("bash", project_root=project).source_include_git is False
 
 
 def test_unknown_name_error_lists_project_names(tmp_path, monkeypatch):

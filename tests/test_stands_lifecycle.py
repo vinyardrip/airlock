@@ -349,6 +349,73 @@ def test_source_copied_without_git_dir(tmp_path):
     destroy_stand(instance.id)
 
 
+def test_source_copied_with_git_dir_when_include_git_enabled(tmp_path):
+    src = tmp_path / "src"
+    (src / ".git" / "objects" / "pack").mkdir(parents=True)
+    pack_file = src / ".git" / "objects" / "pack" / "pack-123.idx"
+    pack_file.write_text("pack", encoding="utf-8")
+    pack_file.chmod(0o444)
+    (src / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (src / "main.py").write_text("print(1)\n", encoding="utf-8")
+
+    instance = create_stand(_profile(tmp_path, source_path=src, source_include_git=True))
+    workdir = Path(instance.workdir)
+    try:
+        assert (workdir / "main.py").is_file()
+        assert (workdir / ".git" / "HEAD").is_file()
+        assert not (workdir / ".git").is_symlink()
+        # Isolated copy: writing inside the stand's .git does not affect source.
+        (workdir / ".git" / "HEAD").write_text("ref: refs/heads/stand\n", encoding="utf-8")
+        assert "main" in (src / ".git" / "HEAD").read_text(encoding="utf-8")
+    finally:
+        pack_file.chmod(0o644)
+        destroy_stand(instance.id)
+
+
+def test_readonly_source_tree_copies_and_destroys_cleanly(tmp_path):
+    src = tmp_path / "src"
+    ro_dir = src / ".zwork" / "attachments" / "item-1"
+    ro_dir.mkdir(parents=True)
+    ro_file = ro_dir / "note.txt"
+    ro_file.write_text("immutable", encoding="utf-8")
+    ro_file.chmod(0o444)
+    ro_dir.chmod(0o555)
+    (src / ".zwork" / "attachments").chmod(0o555)
+
+    try:
+        code, instance, cleanup_failed = lifecycle.test_profile(
+            _profile(
+                tmp_path,
+                source_path=src,
+                command=("bash", "-c", "test -f .zwork/attachments/item-1/note.txt"),
+            )
+        )
+        assert code == 0
+        assert cleanup_failed is False
+        assert not Path(instance.workdir).exists()
+        assert read_record(instance.id).state is StandState.DESTROYED
+    finally:
+        (src / ".zwork" / "attachments").chmod(0o755)
+        ro_dir.chmod(0o755)
+        ro_file.chmod(0o644)
+
+
+def test_rmtree_resilient_removes_readonly_tree(tmp_path):
+    from airlock.stands.backends.local import rmtree_resilient
+
+    root = tmp_path / "ro-tree"
+    inner = root / "sub"
+    inner.mkdir(parents=True)
+    f = inner / "locked.txt"
+    f.write_text("locked", encoding="utf-8")
+    f.chmod(0o444)
+    inner.chmod(0o555)
+    root.chmod(0o555)
+
+    rmtree_resilient(root)
+    assert not root.exists()
+
+
 def test_missing_source_fails_and_cleans_up(tmp_path):
     with pytest.raises(BackendError, match="source.path"):
         create_stand(_profile(tmp_path, source_path=tmp_path / "absent"))

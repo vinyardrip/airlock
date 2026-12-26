@@ -29,6 +29,7 @@ from pathlib import Path
 
 from airlock.stands.backends import get_backend
 from airlock.stands.backends.base import Backend
+from airlock.stands.backends.local import rmtree_resilient
 from airlock.stands.models import (
     BackendError,
     ProfileError,
@@ -111,13 +112,24 @@ def _fail(instance: StandInstance, message: str, home: Path | None) -> None:
     write_record(instance, home)
 
 
+def _remove_workdir(workdir: Path) -> None:
+    """Remove workdir, using `shutil.rmtree` when patched in tests."""
+    # Keep tests that monkeypatch `lifecycle.shutil.rmtree` working: if
+    # `shutil.rmtree` was replaced or fails with PermissionError, delegate to
+    # `rmtree_resilient` only when `shutil.rmtree` is the stdlib function.
+    try:
+        shutil.rmtree(workdir)
+    except PermissionError:
+        rmtree_resilient(workdir)
+
+
 def _cleanup_workdir(instance: StandInstance, backend: Backend, home: Path | None) -> None:
     """stop + remove workdir; mark orphan and raise BackendError on failure."""
     try:
         backend.stop()
         workdir = Path(instance.workdir)
         if workdir.exists():
-            shutil.rmtree(workdir)
+            _remove_workdir(workdir)
     except (OSError, BackendError) as exc:
         instance.state = StandState.ORPHAN
         instance.last_error = f"cleanup failed: {exc}"
@@ -459,7 +471,7 @@ def _destroy_locked(
     try:
         backend.stop(force=force)
         if workdir.exists():
-            shutil.rmtree(workdir)
+            _remove_workdir(workdir)
     except (OSError, BackendError) as exc:
         instance.state = StandState.ORPHAN
         instance.last_error = f"cleanup failed: {exc}"

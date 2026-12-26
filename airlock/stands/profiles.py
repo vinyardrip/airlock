@@ -58,7 +58,7 @@ _TOP_LEVEL_SECTIONS = ("stand", "source", "seed", "test", "fixture", "artifacts"
 
 _SECTION_KEYS = {
     "stand": ("backend", "timeout", "keep_artifacts"),
-    "source": ("path", "exclude", "plugins"),
+    "source": ("path", "exclude", "plugins", "include_git"),
     "seed": ("command",),
     "test": ("command", "env", "env_passthrough"),
     "fixture": ("db", "uploads", "manifest", "plugins"),
@@ -66,7 +66,39 @@ _SECTION_KEYS = {
     "backend": ("ddev",),  # backend-specific overrides, validated in _build_profile
 }
 
-_BACKEND_DDEV_KEYS = ("php",)
+_BACKEND_DDEV_KEYS = ("php", "project_type", "cms", "docroot")
+
+# Supported [backend.ddev].project_type / cms values.
+# Note: `opencart` and `ocstore` normalize to DDEV project type `php` when passed
+# to `ddev config`, matching `dpx`.
+VALID_DDEV_PROJECT_TYPES = (
+    "wordpress",
+    "laravel",
+    "joomla",
+    "drupal",
+    "drupal6",
+    "drupal7",
+    "drupal8",
+    "drupal9",
+    "drupal10",
+    "drupal11",
+    "drupal12",
+    "typo3",
+    "php",
+    "opencart",
+    "ocstore",
+)
+
+_DEFAULT_DOCROOT_FOR_PROJECT_TYPE = {
+    "laravel": "public",
+    "drupal": "web",
+    "drupal8": "web",
+    "drupal9": "web",
+    "drupal10": "web",
+    "drupal11": "web",
+    "drupal12": "web",
+    "typo3": "public",
+}
 
 
 def validate_profile_name(name: str) -> str:
@@ -232,17 +264,44 @@ def _build_profile(
         )
 
     ddev_options = data.get("backend", {}).get("ddev", {})
+    if ddev_options and backend != "ddev":
+        raise ProfileError(
+            f"{display}: [backend.ddev] requires the ddev backend "
+            f"(profile uses {backend!r})"
+        )
     ddev_php = ddev_options.get("php")
     if ddev_php is not None:
         if not isinstance(ddev_php, str) or not _PHP_VERSION_RE.fullmatch(ddev_php):
             raise ProfileError(
                 f"{display}: backend.ddev.php must look like \"8.5\""
             )
-        if backend != "ddev":
+    raw_project_type = ddev_options.get("project_type")
+    raw_cms = ddev_options.get("cms")
+    if raw_project_type is not None and raw_cms is not None and raw_project_type != raw_cms:
+        raise ProfileError(
+            f"{display}: backend.ddev.project_type ({raw_project_type!r}) and "
+            f"backend.ddev.cms ({raw_cms!r}) must not disagree"
+        )
+    ddev_project_type = raw_project_type if raw_project_type is not None else raw_cms
+    if ddev_project_type is None:
+        ddev_project_type = "wordpress"
+    if not isinstance(ddev_project_type, str) or ddev_project_type not in VALID_DDEV_PROJECT_TYPES:
+        raise ProfileError(
+            f"{display}: backend.ddev.project_type must be one of "
+            f"{', '.join(VALID_DDEV_PROJECT_TYPES)}"
+        )
+    raw_docroot = ddev_options.get("docroot")
+    if raw_docroot is None:
+        ddev_docroot = _DEFAULT_DOCROOT_FOR_PROJECT_TYPE.get(ddev_project_type, "")
+    else:
+        if not isinstance(raw_docroot, str):
+            raise ProfileError(f"{display}: backend.ddev.docroot must be a string")
+        docroot_path = Path(raw_docroot)
+        if docroot_path.is_absolute() or ".." in docroot_path.parts:
             raise ProfileError(
-                f"{display}: [backend.ddev] requires the ddev backend "
-                f"(profile uses {backend!r})"
+                f"{display}: backend.ddev.docroot {raw_docroot!r} must be relative inside the stand"
             )
+        ddev_docroot = "" if raw_docroot in ("", ".") else raw_docroot.strip("/")
     timeout_seconds = parse_duration(stand.get("timeout", "10m"))
     keep_artifacts = stand.get("keep_artifacts", "on-failure")
     if keep_artifacts not in VALID_KEEP_ARTIFACTS:
@@ -256,6 +315,9 @@ def _build_profile(
     if "path" in source:
         source_path = _source_path(source["path"], f"{display}: source.path")
     exclude = tuple(_string_list(source.get("exclude", []), f"{display}: source.exclude"))
+    include_git = source.get("include_git", False)
+    if not isinstance(include_git, bool):
+        raise ProfileError(f"{display}: source.include_git must be a boolean")
     plugins = tuple(
         _source_path(entry, f"{display}: source.plugins")
         for entry in _string_list(source.get("plugins", []), f"{display}: source.plugins")
@@ -264,6 +326,16 @@ def _build_profile(
         raise ProfileError(
             f"{display}: source.plugins requires the ddev backend "
             f"(profile uses {backend!r})"
+        )
+    if plugins and ddev_project_type != "wordpress":
+        raise ProfileError(
+            f"{display}: source.plugins is only supported for WordPress ddev profiles "
+            f"(project_type is {ddev_project_type!r})"
+        )
+    if data.get("fixture") is not None and backend == "ddev" and ddev_project_type != "wordpress":
+        raise ProfileError(
+            f"{display}: [fixture] currently supports only WordPress ddev profiles "
+            f"(project_type is {ddev_project_type!r})"
         )
 
     seed = data.get("seed", {})
@@ -322,10 +394,13 @@ def _build_profile(
         env_passthrough=passthrough,
         origin=origin,
         source_plugins=plugins,
+        source_include_git=include_git,
         fixture=fixture,
         artifact_paths=artifact_paths,
         dump_db=dump_db,
         ddev_php=ddev_php,
+        ddev_project_type=ddev_project_type,
+        ddev_docroot=ddev_docroot,
     )
 
 
