@@ -67,6 +67,7 @@
   * Note (2026-12-26 13:39 UTC): Verified PHP pilot (cfs_next --lint and tests/run-tests.php) in local stand; source repo and registry clean.
 - [x] 2026-12-26 13:39: Стенды: PHP-фреймворки после утилит — `php-laravel`, `php-joomla`, `php-drupal`, `php-typo3` (по ROADMAP-STANDS Phase 7 также OpenCart/ocStore). DDEV-бэкенд сейчас умеет только WordPress; расширить его для non-WP PHP-приложений или добавить профили, перевести комбинации stack map из planned, написать тесты и документацию. Критерий: у каждого стека есть smoke-профиль и документированный пример. <!-- id: hpgw6sy1 -->
   * Note (2026-12-26 13:39 UTC): Generalized DdevBackend for non-WordPress project_type/cms/docroot, added php-{laravel,joomla,drupal,typo3,opencart,ocstore} profiles, enabled Phase 7 stacks, verified all 6 stacks live on DDEV and updated tests/docs.
+- [x] 2026-12-26 18:20: FEAT: airlock sync — команда для синхронизации канона в потребителей. После коммита/пуша в каноне: airlock sync → обновить копии в проектах (grand-mebel и др.). Знает откуда брал ([source].plugins) → знает куда положить <!-- id: 56ja4hgg -->
 ### 2026-11-04 21:26 | [1] Task 1.1: Repo skeleton and CLI entrypoint
   * Note: Repo vinyardrip/airlock (private) created. Skeleton: airlock/{__init__,__main__,cli}.py, tests/, pyproject.toml, .tool-versions (python 3.15.2). uv tool install --editable works. airlock --version -> 0.1.0. First commit b623cce pushed to main.
 
