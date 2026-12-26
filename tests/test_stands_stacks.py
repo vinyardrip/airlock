@@ -28,22 +28,57 @@ def test_bare_runtime_maps_to_its_profile():
     assert resolve_stack("bash", None) == "bash"
     assert resolve_stack("py", None) == "python"
     assert resolve_stack("node", None) == "node"
+    assert resolve_stack("php", None) == "php"
 
 
 def test_runtime_plus_framework_maps_to_profile():
     assert resolve_stack("php", "wordpress") == "wordpress"
+    assert resolve_stack("php", "laravel") == "php-laravel"
+    assert resolve_stack("php", "joomla") == "php-joomla"
+    assert resolve_stack("php", "drupal") == "php-drupal"
+    assert resolve_stack("php", "typo3") == "php-typo3"
+    assert resolve_stack("php", "opencart") == "php-opencart"
+    assert resolve_stack("php", "ocstore") == "php-ocstore"
 
 
-def test_node_and_python_builtins_are_shipped(tmp_path, monkeypatch):
+def test_node_python_and_php_builtins_are_shipped(tmp_path, monkeypatch):
     from airlock.stands.profiles import resolve_profile
 
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     node = resolve_profile("node")
     python = resolve_profile("python")
-    assert node.backend == python.backend == "local"
+    php = resolve_profile("php")
+    assert node.backend == python.backend == php.backend == "local"
     assert node.test_command[:2] == ("node", "-e")
     assert python.test_command[:2] == ("python3", "-c")
+    assert php.test_command[:2] == ("php", "-r")
+
+
+@pytest.mark.parametrize(
+    ("profile_name", "project_type", "docroot"),
+    [
+        ("php-laravel", "laravel", "public"),
+        ("php-joomla", "joomla", ""),
+        ("php-drupal", "drupal", "web"),
+        ("php-typo3", "typo3", "public"),
+        ("php-opencart", "opencart", ""),
+        ("php-ocstore", "ocstore", ""),
+    ],
+)
+def test_php_framework_builtins_are_shipped(
+    tmp_path, monkeypatch, profile_name, project_type, docroot
+):
+    from airlock.stands.profiles import resolve_profile
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    profile = resolve_profile(profile_name)
+    assert profile.backend == "ddev"
+    assert profile.ddev_project_type == project_type
+    assert profile.ddev_docroot == docroot
+    assert profile.dump_db == "on-failure"
+    assert profile.test_command[:2] == ("ddev", "exec")
 
 
 @pytest.mark.parametrize(
@@ -53,13 +88,23 @@ def test_node_and_python_builtins_are_shipped(tmp_path, monkeypatch):
         (None, "wordpress", r"-wordpress refines a runtime; add -php"),
         ("php", "magento", "unknown framework -magento"),
         ("bash", "wordpress", "does not pair with -bash"),
-        ("php", None, "planned for phase 7"),
-        ("php", "laravel", r"stack -php -laravel \(profile php-laravel\) is planned"),
     ],
 )
 def test_invalid_combinations_are_profile_errors(runtime, framework, match):
     with pytest.raises(ProfileError, match=match):
         resolve_stack(runtime, framework)
+
+
+def test_planned_stack_entry_raises_pointing_error(monkeypatch):
+    import airlock.stands.stacks as stacks_mod
+
+    monkeypatch.setattr(
+        stacks_mod,
+        "STACKS",
+        (*stacks_mod.STACKS, stacks_mod.Stack("php", "symfony", "php-symfony", 8)),
+    )
+    with pytest.raises(ProfileError, match=r"stack -php -symfony \(profile php-symfony\) is planned for phase 8"):
+        resolve_stack("php", "symfony")
 
 
 def test_every_stack_has_a_unique_flags_pair():
@@ -75,12 +120,31 @@ def test_every_stack_has_a_unique_flags_pair():
 
 def test_stack_help_lists_all_combos():
     text = stack_help()
-    for needle in ("-bash", "-py", "-php", "-node", "-php -wordpress", "-> wordpress",
-                   "-> python", "-> node"):
+    for needle in (
+        "-bash",
+        "-py",
+        "-php",
+        "-node",
+        "-php -wordpress",
+        "-> wordpress",
+        "-> python",
+        "-> node",
+        "-> php",
+        "-php -laravel",
+        "-> php-laravel",
+        "-php -joomla",
+        "-> php-joomla",
+        "-php -drupal",
+        "-> php-drupal",
+        "-php -typo3",
+        "-> php-typo3",
+        "-php -opencart",
+        "-> php-opencart",
+        "-php -ocstore",
+        "-> php-ocstore",
+    ):
         assert needle in text
-    assert "(planned, phase 7)" in text
-    assert "-> python (planned" not in text
-    assert "-> node (planned" not in text
+    assert "(planned" not in text
 
 
 def test_stand_epilog_contains_the_stack_table():
@@ -121,16 +185,59 @@ def test_cli_test_bash_stack_runs_end_to_end(fake_paths):
     assert "destroyed" in out
 
 
+def test_cli_test_php_stack_runs_end_to_end(fake_paths, tmp_path):
+    import shutil
+    import subprocess
+
+    # Ensure php is runnable without a project mise.toml (a mise shim without
+    # a global pin exits non-zero when run outside a pinned project).
+    probe = subprocess.run(["php", "-v"], cwd=tmp_path, capture_output=True)
+    if shutil.which("php") is None or probe.returncode != 0:
+        pytest.skip("global php binary is not active")
+    code, out, _err = _run_cli("airlock", "stand", "test", "-php")
+    assert code == 0
+    assert "Test command passed" in out
+    assert "destroyed" in out
+
+
+def test_cli_test_php_stack_with_project_override_runs_end_to_end(fake_paths, tmp_path, monkeypatch):
+    src = tmp_path / "app"
+    (src / ".git").mkdir(parents=True)
+    (src / "hello.php").write_text("<?php echo 'ok';\n", encoding="utf-8")
+    (src / ".airlock" / "stands").mkdir(parents=True)
+    (src / ".airlock" / "stands" / "php.toml").write_text(
+        f'[source]\npath = "{src}"\n\n[test]\ncommand = ["bash", "-c", "test -f hello.php"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(src)
+    code, out, _err = _run_cli("airlock", "stand", "test", "-php")
+    assert code == 0
+    assert "Test command passed" in out
+    assert "destroyed" in out
+
+
 def test_cli_framework_without_runtime_is_a_usage_error(fake_paths):
     code, _out, err = _run_cli("airlock", "stand", "test", "-wordpress")
     assert code == 2
     assert "refines a runtime" in err
 
 
-def test_cli_planned_stack_points_at_the_roadmap(fake_paths):
+def test_cli_planned_stack_points_at_the_roadmap(fake_paths, monkeypatch):
+    import airlock.stands.stacks as stacks_mod
+
+    monkeypatch.setattr(
+        stacks_mod,
+        "STACKS",
+        tuple(
+            stacks_mod.Stack(s.runtime, s.framework, s.profile, 8)
+            if s.profile == "php-laravel"
+            else s
+            for s in stacks_mod.STACKS
+        ),
+    )
     code, _out, err = _run_cli("airlock", "stand", "test", "-php", "-laravel")
     assert code == 2
-    assert "planned for phase 7" in err
+    assert "planned for phase 8" in err
 
 
 def test_cli_flags_and_positional_are_exclusive(fake_paths):

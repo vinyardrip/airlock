@@ -1,0 +1,17 @@
+# Built-in smoke profile for TYPO3 on DDEV (Phase 7).
+# Project profiles override it through the usual merge chain to add
+# `[source]`, `[seed]` and the real `[test].command`.
+[stand]
+backend = "ddev"
+timeout = "15m"
+keep_artifacts = "on-failure"
+
+[backend.ddev]
+project_type = "typo3"
+docroot = "public"
+
+[artifacts]
+dump_db = "on-failure"
+
+[test]
+command = ["ddev", "exec", "php", "-r", "echo PHP_VERSION, PHP_EOL;"]

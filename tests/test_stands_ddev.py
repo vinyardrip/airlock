@@ -190,13 +190,17 @@ def test_prepare_runs_wordpress_sequence_and_sets_url(stub_log):
     # start actually ran (stub marker inside the DDEV project).
     assert (Path(instance.workdir) / ".ddev" / "started").is_file()
 
-    # The wp shim is executable and pins --here plus the stand-local invocation home.
-    shim = Path(instance.workdir) / "bin" / "wp"
-    assert shim.is_file()
-    assert os.access(shim, os.X_OK)
-    shim_text = shim.read_text(encoding="utf-8")
-    assert 'dpx ddev wp "$@" --here' in shim_text
-    assert f"HOME='{Path.home()}'" in shim_text
+    wp_shim = Path(instance.workdir) / "bin" / "wp"
+    assert wp_shim.is_file()
+    assert os.access(wp_shim, os.X_OK)
+    wp_shim_text = wp_shim.read_text(encoding="utf-8")
+    assert 'dpx ddev wp "$@" --here' in wp_shim_text
+    assert f"HOME='{Path.home()}'" in wp_shim_text
+
+    ddev_shim = Path(instance.workdir) / "bin" / "ddev"
+    assert ddev_shim.is_file()
+    assert os.access(ddev_shim, os.X_OK)
+    assert 'dpx ddev "$@" --here' in ddev_shim.read_text(encoding="utf-8")
 
     record = read_record(instance.id)
     assert record.state is StandState.READY
@@ -436,7 +440,83 @@ def test_user_profile_can_override_wordpress(stub_log, monkeypatch):
 
 def test_shim_is_regular_file_with_exec_bit(stub_log):
     instance = create_stand(_ddev_profile(), stand_id="wp-shim")
-    shim = Path(instance.workdir) / "bin" / "wp"
-    mode = shim.stat().st_mode
-    assert mode & stat.S_IXUSR
+    for name in ("wp", "ddev"):
+        shim = Path(instance.workdir) / "bin" / name
+        mode = shim.stat().st_mode
+        assert mode & stat.S_IXUSR
     destroy_stand(instance.id)
+
+
+@pytest.mark.parametrize(
+    ("project_type", "expected_ddev_type", "docroot"),
+    [
+        ("laravel", "laravel", "public"),
+        ("joomla", "joomla", ""),
+        ("drupal11", "drupal11", "web"),
+        ("typo3", "typo3", "public"),
+        ("opencart", "php", ""),
+        ("ocstore", "php", ""),
+    ],
+)
+def test_prepare_non_wordpress_project_types(
+    stub_log, tmp_path, project_type, expected_ddev_type, docroot
+):
+    src = tmp_path / f"src-{project_type}"
+    src.mkdir()
+    (src / "marker.php").write_text("<?php\n", encoding="utf-8")
+    profile = _ddev_profile(
+        name=f"php-{project_type}",
+        source_path=src,
+        ddev_project_type=project_type,
+        ddev_docroot=docroot,
+        test_command=("ddev", "exec", "php", "-v"),
+    )
+    instance = create_stand(profile, stand_id=f"nonwp-{project_type}")
+    try:
+        calls = "\n".join(_calls(stub_log))
+        assert f"--project-type {expected_ddev_type} --docroot {docroot}" in calls
+        assert "wp core download" not in calls
+        assert "wp core install" not in calls
+        workdir = Path(instance.workdir)
+        assert (workdir / "marker.php").is_file()
+        if docroot:
+            assert (workdir / docroot).is_dir()
+        assert (workdir / "bin" / "ddev").is_file()
+        assert not (workdir / "bin" / "wp").exists()
+    finally:
+        destroy_stand(instance.id)
+
+
+def test_dump_database_non_wordpress_uses_ddev_export_db(stub_log, tmp_path):
+    # Extend the ddev stub to handle export-db --compression=none --file <path>
+    ddev_stub = Path(os.environ["PATH"].split(os.pathsep)[0]) / "ddev"
+    text = ddev_stub.read_text(encoding="utf-8")
+    text = text.replace(
+        "  wp)\n",
+        "  export-db)\n"
+        "    prev=\"\"\n"
+        "    for a in \"$@\"; do\n"
+        "      [[ \"$prev\" == \"--file\" ]] && out_file=\"$a\"\n"
+        "      prev=\"$a\"\n"
+        "    done\n"
+        "    printf 'NON-WP SQL DUMP\\n' > \"$out_file\"\n"
+        "    ;;\n"
+        "  wp)\n",
+    )
+    ddev_stub.write_text(text, encoding="utf-8")
+
+    profile = _ddev_profile(
+        name="php-laravel",
+        ddev_project_type="laravel",
+        ddev_docroot="public",
+        test_command=("ddev", "exec", "php", "-v"),
+    )
+    instance = create_stand(profile, stand_id="lara-dump")
+    try:
+        backend = get_backend("ddev", profile, Path(instance.workdir))
+        target = tmp_path / "lara-db.sql"
+        backend.dump_database(target)
+        assert target.read_text(encoding="utf-8") == "NON-WP SQL DUMP\n"
+        assert "dpx ddev export-db --compression=none --file logs/airlock-db-dump.sql --here" in _calls(stub_log)
+    finally:
+        destroy_stand(instance.id)

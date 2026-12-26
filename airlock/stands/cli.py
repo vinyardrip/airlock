@@ -22,6 +22,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from airlock.stands.backends.local import rmtree_resilient
 from airlock.stands.fixtures import build_fixture, ensure_fixture_present
 from airlock.stands.lifecycle import (
     create_stand,
@@ -576,14 +577,14 @@ def _cmd_prune(args: argparse.Namespace) -> int:
             actions.append(
                 (
                     f"remove leftover workdir of destroyed {record.id}: {record.workdir}",
-                    lambda wd=workdir: shutil.rmtree(wd),
+                    lambda wd=workdir: rmtree_resilient(wd),
                 )
             )
     for path in unrecorded_workdirs():
         actions.append(
             (
                 f"remove unrecorded working directory: {path}",
-                lambda p=path: shutil.rmtree(p),
+                lambda p=path: rmtree_resilient(p),
             )
         )
 

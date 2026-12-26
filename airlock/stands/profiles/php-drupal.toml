@@ -1,0 +1,18 @@
+# Built-in smoke profile for Drupal on DDEV (Phase 7).
+# Project profiles override it through the usual merge chain to set a specific
+# `project_type` (`drupal11` etc.), `[source]`, `[seed]` (`ddev composer install`,
+# `ddev drush ...`) and the real `[test].command`.
+[stand]
+backend = "ddev"
+timeout = "15m"
+keep_artifacts = "on-failure"
+
+[backend.ddev]
+project_type = "drupal"
+docroot = "web"
+
+[artifacts]
+dump_db = "on-failure"
+
+[test]
+command = ["ddev", "exec", "php", "-r", "echo PHP_VERSION, PHP_EOL;"]

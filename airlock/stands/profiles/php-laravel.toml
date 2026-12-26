@@ -1,0 +1,18 @@
+# Built-in smoke profile for Laravel on DDEV (Phase 7).
+# Project profiles override it through the usual merge chain to add
+# `[source]`, `[seed]` (`ddev composer install --no-interaction`, `ddev artisan migrate`)
+# and the real `[test].command` (`ddev artisan test` / Playwright).
+[stand]
+backend = "ddev"
+timeout = "15m"
+keep_artifacts = "on-failure"
+
+[backend.ddev]
+project_type = "laravel"
+docroot = "public"
+
+[artifacts]
+dump_db = "on-failure"
+
+[test]
+command = ["ddev", "exec", "php", "-r", "echo PHP_VERSION, PHP_EOL;"]

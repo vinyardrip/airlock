@@ -1,12 +1,12 @@
-"""DDEV backend: a real WordPress runtime per stand, driven through dpx.
+"""DDEV backend: a real PHP/CMS runtime per stand, driven through dpx.
 
-Implements ROADMAP-STANDS.md §9 (Phase 3). Every DDEV interaction goes
-through the dpx wrapper (`dpx ddev <args> --here`), except the one-time
-`ddev config` bootstrap — `dpx ddev --here` requires an existing
-`.ddev/config.yaml`. `dpx new` is not used: it derives the DDEV project
-name from the folder name, and DDEV rejects the stand id's underscore
-(hostname validation), so the backend runs the same WordPress sequence
-explicitly with a DDEV-safe project name.
+Implements ROADMAP-STANDS.md §9 (Phase 3) and Phase 7 non-WordPress stacks.
+Every DDEV interaction goes through the dpx wrapper (`dpx ddev <args> --here`),
+except the one-time `ddev config` bootstrap — `dpx ddev --here` requires an
+existing `.ddev/config.yaml`. `dpx new` is not used: it derives the DDEV
+project name from the folder name, and DDEV rejects the stand id's underscore
+(hostname validation), so the backend configures DDEV explicitly with a
+DDEV-safe project name.
 
 Project name: the stand id with underscores replaced by dashes —
 deterministic, so teardown can recover it even when the working directory
@@ -21,15 +21,20 @@ Backend operations run with `DDEV_NONINTERACTIVE=true`: there is no TTY
 here, so interactive fallbacks (hosts-file sudo, project pickers) must be
 skipped by DDEV rather than attempted and fail.
 
-The WordPress install is minimal on purpose (empty database, no plugins,
-no fixture). mu-plugins are deployed only after `wp core install`: that
-command boots WordPress with mu-plugins already loaded, and plugins that
-touch the database on boot cannot survive the not-yet-installed tables.
-`wp config create` is not part of the sequence: DDEV's WordPress project
-type generates `wp-config.php` itself (`#ddev-generated`, loads
-`wp-config-ddev.php` with the container's DB credentials). Test/seed
-commands get a `wp` shim on PATH (`<workdir>/bin/wp` → `dpx ddev wp --here`)
-so a profile can just write `command = ["wp", "core", "is-installed"]`.
+For `project_type = "wordpress"` (the default), the WordPress install is
+minimal on purpose (empty database, no plugins, no fixture). mu-plugins are
+deployed only after `wp core install`: that command boots WordPress with
+mu-plugins already loaded, and plugins that touch the database on boot
+cannot survive the not-yet-installed tables. `wp config create` is not part
+of the sequence: DDEV's WordPress project type generates `wp-config.php`
+itself (`#ddev-generated`, loads `wp-config-ddev.php` with the container's DB
+credentials).
+
+Non-WordPress project types (`laravel`, `joomla`, `drupal*`, `typo3`, `php`,
+`opencart`, `ocstore`) skip WordPress download/install and expose a `ddev` shim
+(`ddev`, `composer`, `artisan`/`drush`/`typo3` are invoked via `ddev ...` or
+directly via the `ddev` shim) plus copy `[source].path` into the stand.
+`opencart`/`ocstore` map to `--project-type php`, matching `dpx`.
 """
 
 from __future__ import annotations
@@ -49,7 +54,17 @@ from airlock.stands.models import (
 from airlock.stands.registry import artifacts_dir
 from airlock.stands.runner import run_command
 
-__all__ = ["DdevBackend", "project_name_for"]
+__all__ = ["DdevBackend", "ddev_project_type_for", "project_name_for"]
+
+_PROJECT_TYPE_ALIASES = {
+    "opencart": "php",
+    "ocstore": "php",
+}
+
+
+def ddev_project_type_for(profile_type: str) -> str:
+    """Map an airlock `[backend.ddev].project_type`/`cms` to DDEV's `--project-type`."""
+    return _PROJECT_TYPE_ALIASES.get(profile_type, profile_type)
 
 _WP_ADMIN_ARGS = (
     "--admin_user=admin",
@@ -65,7 +80,7 @@ def project_name_for(stand_id: str) -> str:
 
 
 class DdevBackend(LocalBackend):
-    """WordPress stand on DDEV; one DDEV project per stand workdir."""
+    """DDEV stand (WordPress, Laravel, Joomla, Drupal, TYPO3, OpenCart/PHP)."""
 
     name = "ddev"
 
@@ -80,35 +95,48 @@ class DdevBackend(LocalBackend):
         (self.workdir / "home").mkdir(exist_ok=True)
         (self.workdir / STAGING_ARTIFACTS_DIRNAME).mkdir(exist_ok=True)
 
+        # Copy source before `ddev config` / `ddev start` for non-WordPress apps so
+        # frameworks (`laravel`, `drupal*`, `typo3`, `joomla`, `php`) already have
+        # their files and docroot on disk when DDEV boots. WordPress installs into
+        # an empty docroot first, then overlays `[source]` and mu-plugins.
+        is_wordpress = self.profile.ddev_project_type == "wordpress"
+        if not is_wordpress and self.profile.source_path is not None:
+            self._copy_source(self.profile.source_path)
+
         name = project_name_for(self.workdir.name)
+        ddev_type = ddev_project_type_for(self.profile.ddev_project_type)
+        docroot = self.profile.ddev_docroot
+        if docroot:
+            (self.workdir / docroot).mkdir(parents=True, exist_ok=True)
         config_args = [
             "config",
             "--project-name",
             name,
             "--project-type",
-            "wordpress",
+            ddev_type,
             "--docroot",
-            "",
+            docroot,
         ]
         if self.profile.ddev_php is not None:
             config_args += ["--php-version", self.profile.ddev_php]
         self._ddev(config_args, "ddev-config")
         self._dpx_ddev(["start"], "ddev-start")
         self._assert_workdir_writable()
-        self._dpx_ddev(["wp", "core", "download"], "wp-core-download")
-        # WordPress must be installed BEFORE mu-plugins are deployed: `wp
-        # core install` boots WP with mu-plugins loaded, and plugins that
-        # touch the database on boot fail on the empty tables of a
-        # not-yet-installed site (observed with block-composer).
-        url = self.url()
-        self._dpx_ddev(
-            ["wp", "core", "install", f"--url={url}", "--title=airlock-stand", *_WP_ADMIN_ARGS],
-            "wp-core-install",
-        )
-        self._copy_mu_plugins()
-        self._write_wp_shim()
-        if self.profile.source_path is not None:
-            self._copy_source(self.profile.source_path)
+        if is_wordpress:
+            self._dpx_ddev(["wp", "core", "download"], "wp-core-download")
+            # WordPress must be installed BEFORE mu-plugins are deployed: `wp
+            # core install` boots WP with mu-plugins loaded, and plugins that
+            # touch the database on boot fail on the empty tables of a
+            # not-yet-installed site (observed with block-composer).
+            url = self.url()
+            self._dpx_ddev(
+                ["wp", "core", "install", f"--url={url}", "--title=airlock-stand", *_WP_ADMIN_ARGS],
+                "wp-core-install",
+            )
+            self._copy_mu_plugins()
+            if self.profile.source_path is not None:
+                self._copy_source(self.profile.source_path)
+        self._write_shims()
 
     def start(self) -> None:
         # `prepare` already started the project; this re-ensures it (fast
@@ -259,14 +287,25 @@ class DdevBackend(LocalBackend):
         """Export the stand database to `target` (host path). Best effort."""
         relative = "logs/airlock-db-dump.sql"
         dump = self.workdir / relative
-        result = self._execute(
-            self._dpx_cmd(["wp", "db", "export", relative]), "wp-db-export"
-        )
-        if result.exit_code != 0 or not dump.is_file():
-            raise BackendError(
-                f"wp db export failed with exit code {result.exit_code} "
-                f"(log: {self._log_path('wp-db-export')})"
+        if self.profile.ddev_project_type == "wordpress":
+            result = self._execute(
+                self._dpx_cmd(["wp", "db", "export", relative]), "wp-db-export"
             )
+            if result.exit_code != 0 or not dump.is_file():
+                raise BackendError(
+                    f"wp db export failed with exit code {result.exit_code} "
+                    f"(log: {self._log_path('wp-db-export')})"
+                )
+        else:
+            result = self._execute(
+                self._dpx_cmd(["export-db", "--compression=none", "--file", relative]),
+                "ddev-db-export",
+            )
+            if result.exit_code != 0 or not dump.is_file():
+                raise BackendError(
+                    f"ddev export-db failed with exit code {result.exit_code} "
+                    f"(log: {self._log_path('ddev-db-export')})"
+                )
         shutil.copyfile(dump, target)
         dump.unlink(missing_ok=True)
 
@@ -383,17 +422,45 @@ class DdevBackend(LocalBackend):
             if php.stem == plugin.name or "loader" in php.stem
         ]
 
-    def _write_wp_shim(self) -> None:
+    def _write_shims(self) -> None:
         bin_dir = self.workdir / "bin"
         bin_dir.mkdir(exist_ok=True)
-        shim = bin_dir / "wp"
-        real_home = Path.home()
-        shim.write_text(
-            f"#!/usr/bin/env bash\nexec env HOME={_shell_quote(real_home)} "
-            "DDEV_NONINTERACTIVE=true dpx ddev wp \"$@\" --here\n",
+        real_home = _shell_quote(Path.home())
+
+        # Strip `<workdir>/bin` from PATH before invoking `dpx`, because `dpx`
+        # calls `ddev` via PATH — leaving `<workdir>/bin` at the front of PATH
+        # would make the `ddev` shim recurse into itself forever.
+        strip_bin = (
+            'bin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+            'cleaned_path=""\n'
+            'IFS=: read -ra _airlock_path <<< "${PATH:-}"\n'
+            'for _p in "${_airlock_path[@]}"; do\n'
+            '  [[ "$_p" == "$bin_dir" ]] && continue\n'
+            '  cleaned_path="${cleaned_path:+${cleaned_path}:}${_p}"\n'
+            'done\n'
+        )
+
+        # `ddev` shim works for every DDEV project type so test/seed commands can
+        # invoke `ddev exec ...`, `ddev composer ...`, `ddev artisan ...`, etc.
+        # without losing ~/.ddev or Docker config under the stand-local HOME.
+        ddev_shim = bin_dir / "ddev"
+        ddev_shim.write_text(
+            f"#!/usr/bin/env bash\n{strip_bin}"
+            f"exec env PATH=\"$cleaned_path\" HOME={real_home} "
+            "DDEV_NONINTERACTIVE=true dpx ddev \"$@\" --here\n",
             encoding="utf-8",
         )
-        shim.chmod(0o755)
+        ddev_shim.chmod(0o755)
+
+        if self.profile.ddev_project_type == "wordpress":
+            wp_shim = bin_dir / "wp"
+            wp_shim.write_text(
+                f"#!/usr/bin/env bash\n{strip_bin}"
+                f"exec env PATH=\"$cleaned_path\" HOME={real_home} "
+                "DDEV_NONINTERACTIVE=true dpx ddev wp \"$@\" --here\n",
+                encoding="utf-8",
+            )
+            wp_shim.chmod(0o755)
 
     def _describe_url(self) -> str | None:
         log = self._log_path("ddev-describe")

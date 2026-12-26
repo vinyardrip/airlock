@@ -39,12 +39,14 @@ STACKS: tuple[Stack, ...] = (
     Stack("bash", None, "bash", None),
     Stack("python", None, "python", None),
     Stack("node", None, "node", None),
-    Stack("php", None, "php", 7),
+    Stack("php", None, "php", None),
     Stack("php", "wordpress", "wordpress", None),
-    Stack("php", "laravel", "php-laravel", 7),
-    Stack("php", "joomla", "php-joomla", 7),
-    Stack("php", "drupal", "php-drupal", 7),
-    Stack("php", "typo3", "php-typo3", 7),
+    Stack("php", "laravel", "php-laravel", None),
+    Stack("php", "joomla", "php-joomla", None),
+    Stack("php", "drupal", "php-drupal", None),
+    Stack("php", "typo3", "php-typo3", None),
+    Stack("php", "opencart", "php-opencart", None),
+    Stack("php", "ocstore", "php-ocstore", None),
 )
 
 # Flag the user types -> canonical runtime (-py exists for brevity).
