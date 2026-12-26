@@ -242,6 +242,7 @@ environment for integration/e2e tests, so tests never touch a working
 WordPress/database/uploads. A stand is created for one run and destroyed
 afterwards. Design and phased roadmap: [ROADMAP-STANDS.md](ROADMAP-STANDS.md).
 Recipes (in Russian): [docs/stands-quickstart.md](docs/stands-quickstart.md);
+CLI/library utility testing: [docs/stands-utilities.md](docs/stands-utilities.md);
 Playwright e2e and artifacts: [docs/stands-e2e.md](docs/stands-e2e.md).
 
 ```text
@@ -263,8 +264,9 @@ airlock stand doctor --orphans # tools + registry consistency + work-root scan
 airlock stand prune            # repair crashed stands, clean stale leftovers
 ```
 
-Profiles are TOML with a merge chain: built-in (`bash`, `node`, `python`,
-`wordpress`) < user
+Profiles are TOML with a merge chain: built-in (`bash`, `node`, `php`,
+`php-drupal`, `php-joomla`, `php-laravel`, `php-ocstore`, `php-opencart`,
+`php-typo3`, `python`, `wordpress`) < user
 (`~/.config/airlock/stands/<name>.toml`) < project
 (`<project>/.airlock/stands/<name>.toml`) — tables merge recursively,
 scalars replace, and a typo in any layer is an error. Sources are copied
@@ -299,19 +301,23 @@ and volumes labeled with that stand's DDEV project name.
 
 Stack flags are shorthand over profile names: one runtime flag
 (`-bash`, `-py`, `-php`, `-node`) plus at most one framework flag
-(`-wordpress`, `-laravel`, `-joomla`, `-drupal`, `-typo3`) resolve to a
-profile name (`wordpress`, `php-laravel`, …) through the same merge chain —
-project/user layers still override them. No standard convention exists for
-this, so airlock reuses ddev's project-type names and tox-style
-`<runtime>-<framework>` ids; the full table is in `airlock stand --help`,
-combos without a shipped profile are refused with a pointing error.
+(`-wordpress`, `-laravel`, `-joomla`, `-drupal`, `-typo3`, `-opencart`,
+`-ocstore`) resolve to a profile name (`wordpress`, `php-laravel`, …) through
+the same merge chain — project/user layers still override them. No standard
+convention exists for this, so airlock reuses ddev's project-type names and
+tox-style `<runtime>-<framework>` ids; the full table is in
+`airlock stand --help`.
 
-The `ddev` backend runs a real WordPress on DDEV via `dpx` (requires
+The `ddev` backend runs a real PHP/CMS stack on DDEV via `dpx` (requires
 `dpx`, `ddev` and Docker): the stand's working directory becomes a DDEV
-project, WordPress is installed with an empty database, and profiles' test
-commands can call `wp ...` directly — the backend puts a shim on PATH that
-routes through `dpx ddev wp --here`. A profile's `[source].plugins` are
-deployed as must-use plugins: each repo's payload (its inner `<name>/`
+project configured with `[backend.ddev].project_type` (or `cms`, default
+`wordpress`; `opencart`/`ocstore` map to DDEV's `php`), optional `docroot`
+(defaulting to `public` for `laravel`/`typo3`, `web` for `drupal*`), and
+optional `php` version. Every `ddev` stand puts a `ddev` shim on PATH
+(`dpx ddev "$@" --here`) so test/seed commands can run `ddev exec ...`,
+`ddev composer ...`, `ddev artisan ...`, etc.; WordPress stands also install
+WordPress with an empty database, add a `wp` shim (`dpx ddev wp "$@" --here`),
+and deploy `[source].plugins` as must-use plugins: each repo's payload (its inner `<name>/`
 directory when present, else the repo root) goes to
 `wp-content/mu-plugins/<name>/`, and the entry-point loader (a root
 `*loader*.php` or a file named after the repo) lands on the `mu-plugins/`

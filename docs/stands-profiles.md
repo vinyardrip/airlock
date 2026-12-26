@@ -1,7 +1,8 @@
 # Профили стендов: TOML-схема
 
 Cookbook airlock. Профиль декларативно описывает бэкенд, источник, фикстуру,
-сид и тест-команду — без спрятанной shell-логики.
+сид и тест-команду — без спрятанной shell-логики. Рецепты для CLI/библиотечных
+утилит — в [stands-utilities.md](stands-utilities.md).
 
 ## Слои слияния
 
@@ -9,14 +10,16 @@ Cookbook airlock. Профиль декларативно описывает б�
 CLI-флаги и stack-флаги > проектный профиль > пользовательский профиль > встроенный
 ```
 
-- встроенные: `bash`, `wordpress` (`airlock/stands/profiles/`);
+- встроенные: `bash`, `node`, `php`, `php-drupal`, `php-joomla`, `php-laravel`,
+  `php-ocstore`, `php-opencart`, `php-typo3`, `python`, `wordpress`
+  (`airlock/stands/profiles/`);
 - пользовательские: `~/.config/airlock/stands/<name>.toml`;
 - проектные: `<проект>/.airlock/stands/<name>.toml`.
 
 Таблицы сливаются рекурсивно, скаляры и списки заменяются целиком. Опечатка в
 ключе любого слоя — ошибка загрузки, а не молчаливое игнорирование. Секция
-`[backend]` принимает только поддержанные бэкендом переопределения — сейчас
-это `[backend.ddev]` с `php`.
+`[backend]` принимает только поддержанные бэкендом переопределения — для
+`ddev` это `[backend.ddev]` (`php`, `project_type`/`cms`, `docroot`).
 
 ## Схема
 
@@ -30,7 +33,11 @@ keep_artifacts = "on-failure"  # "always" | "on-failure" | "never" (по умо�
 # Каталог, копируемый в корень стенда (никогда не симлинк — тест не может
 # писать в источник).
 path = "tests/wp"
-exclude = [".git", "node_modules"]
+exclude = ["tmp", "coverage"]
+# По умолчанию `.git` исключён (вместе с `node_modules`, `__pycache__`, `.venv`,
+# `dist`, `playwright-report`, `.pytest_cache`). Включите `include_git = true`,
+# если тестам нужна изолированная копия `.git` (проверки git-состояния и т.п.).
+include_git = false
 # Только для ddev: репозитории mu-плагинов (deploy — см. mu-plugins.md)
 plugins = [
   "~/projects/work/plugins/mu-plugins/cfs_next",
@@ -42,6 +49,14 @@ plugins = [
 # Не задана — дефолт DDEV. Задавайте явно, если код требует свежий PHP:
 # дефолт DDEV может быть старше (на этой машине — 8.4).
 php = "8.5"
+# Тип проекта DDEV (`--project-type`): "wordpress" (по умолчанию), "laravel",
+# "joomla", "drupal" / "drupal6".."drupal12", "typo3", "php", "opencart",
+# "ocstore" (`opencart`/`ocstore` маппятся на тип `php`, как в dpx).
+# Можно писать `cms = "..."` (синоним `project_type`).
+project_type = "wordpress"
+# Корень веб-сервера внутри стенда (`--docroot`). По умолчанию "" (корень),
+# "public" для laravel/typo3, "web" для drupal/drupal8..drupal12.
+docroot = ""
 
 [fixture]
 # Пустая секция = пути по умолчанию: ~/.local/share/airlock/fixtures/<имя>/
@@ -89,9 +104,14 @@ env_passthrough = ["MY_TOKEN"]              # секреты — только о
 с рабочим каталогом. Дополнительные пути вне staging перечисляются в
 `[artifacts].paths`. Подробный e2e-рецепт — [stands-e2e.md](stands-e2e.md).
 
-Для ddev-профиля бэкенд кладёт в `PATH` стенд-локальный `bin/`: команды `wp` и
-`ddev` работают напрямую (обе идут через `dpx`). Playwright и прочий
-host-side инструмент — на хосте, к WordPress — по `AIRLOCK_STAND_URL`.
+Для ddev-профиля бэкенд кладёт в `PATH` стенд-локальный `bin/`: `ddev`
+работает напрямую (идёт через `dpx ddev "$@" --here`), а для WordPress
+добавляется и шим `wp`. Для не-WordPress PHP-приложений (`php-laravel`,
+`php-joomla`, `php-drupal`, `php-typo3`, `php-opencart`, `php-ocstore`)
+`[source].path` копируется в стенд до `ddev config`/`ddev start`, чтобы
+docroot и `composer.json` были на месте до старта контейнеров; дамп базы
+при падении идёт через `ddev export-db`. Playwright и прочий host-side
+инструмент — на хосте, к сайту — по `AIRLOCK_STAND_URL`.
 
 ## Stack-флаги вместо имени профиля
 
@@ -100,16 +120,20 @@ host-side инструмент — на хосте, к WordPress — по `AIRLO
 перекрывают):
 
 ```text
--bash                               → bash
--py                                 → python
--node                               → node
--php -wordpress                     → wordpress
--php                                → php                 (фаза 7, пока отклоняется)
--php -laravel/-joomla/-drupal/-typo3 → php-*               (фаза 7, пока отклоняются)
+-bash           → bash
+-py             → python
+-node           → node
+-php            → php
+-php -wordpress → wordpress
+-php -laravel   → php-laravel
+-php -joomla    → php-joomla
+-php -drupal    → php-drupal
+-php -typo3     → php-typo3
+-php -opencart  → php-opencart
+-php -ocstore   → php-ocstore
 ```
 
-Незадеплоенные комбинации видны в `airlock stand --help`, но отклоняются с
-ошибкой-указанием на фазу. Смешивать имя профиля и флаги нельзя:
+Полная таблица — в `airlock stand --help`. Смешивать имя профиля и флаги нельзя:
 `stand test bash -php` — ошибка использования.
 
 ## Примеры
@@ -163,11 +187,35 @@ command = ["bash", "-c", "wp plugin install woocommerce --activate && wp eval-fi
 command = ["wp", "eval-file", "smoke.php"]
 ```
 
+Рабочий пример проекта на Laravel (`<проект>/.airlock/stands/php-laravel.toml`,
+запуск через `airlock stand test -php -laravel`):
+
+```toml
+[stand]
+backend = "ddev"
+timeout = "15m"
+
+[backend.ddev]
+project_type = "laravel"
+docroot = "public"
+php = "8.4"
+
+[source]
+path = "."
+
+[seed]
+command = ["bash", "-c", "ddev composer install --no-interaction && ddev artisan migrate --force"]
+
+[test]
+command = ["ddev", "artisan", "test"]
+```
+
 ## Правила валидации, о которых стоит помнить
 
-- `source.plugins` требует бэкенда `ddev` (local-профиль с плагинами — ошибка).
+- `source.plugins` и `[fixture]` поддерживаются только для `ddev` с
+  `project_type = "wordpress"`.
 - `[backend.ddev]` допустим только для бэкенда `ddev`; `php` — строка вида
-  `"8.5"` (major.minor, без patch).
+  `"8.5"` (major.minor, без patch); `docroot` — относительный путь без `..`.
 - `[test].command` обязательна и не пуста; `test.env` — только строковые
   значения (числа и булевы — ошибка, кавычуйте).
 - Секреты — через `test.env_passthrough`; в `stand.json` они не пишутся.

@@ -246,7 +246,8 @@ airlock merge                  # просмотр diff, подтверждени
 окружение для integration/e2e-тестов, чтобы тесты не трогали рабочий
 WordPress/базу/uploads. Стенд создаётся под прогон и уничтожается после.
 Дизайн и поэтапный план: [ROADMAP-STANDS.ru.md](ROADMAP-STANDS.ru.md).
-Рецепты: [docs/stands-quickstart.md](docs/stands-quickstart.md).
+Рецепты: [docs/stands-quickstart.md](docs/stands-quickstart.md),
+тесты утилит на `local`-стендах: [docs/stands-utilities.md](docs/stands-utilities.md).
 Playwright/e2e и артефакты: [docs/stands-e2e.md](docs/stands-e2e.md).
 
 ```text
@@ -268,7 +269,9 @@ airlock stand doctor --orphans # инструменты + целостность
 airlock stand prune            # починить упавшие стенды, убрать мусор и старые записи
 ```
 
-Профили в TOML с цепочкой слияния: встроенные (`bash`, `node`, `python`, `wordpress`) < пользовательский
+Профили в TOML с цепочкой слияния: встроенные (`bash`, `node`, `php`,
+`php-drupal`, `php-joomla`, `php-laravel`, `php-ocstore`, `php-opencart`,
+`php-typo3`, `python`, `wordpress`) < пользовательский
 (`~/.config/airlock/stands/<name>.toml`) < проектный
 (`<project>/.airlock/stands/<name>.toml`) — таблицы сливаются рекурсивно,
 скаляры заменяются, опечатка в любом слое — ошибка. Исходники копируются
@@ -303,21 +306,22 @@ kept (`ready`) и переходные стенды не трогаются. К�
 
 Флаги стеков — shorthand поверх имён профилей: один флаг рантайма
 (`-bash`, `-py`, `-php`, `-node`) плюс не более одного фреймворк-флага
-(`-wordpress`, `-laravel`, `-joomla`, `-drupal`, `-typo3`) резолвятся в имя
-профиля (`wordpress`, `php-laravel`, …) той же цепочкой слияния — проектный
-и пользовательский слои их по-прежнему перекрывают. Готовой конвенции для
-такого синтаксиса нет, поэтому airlock берёт имена project-type у DDEV и
-tox-стиль `<runtime>-<framework>` для профилей; полная таблица — в
-`airlock stand --help`, комбинации без готового профиля отклоняются с
-указанием на фазу.
+(`-wordpress`, `-laravel`, `-joomla`, `-drupal`, `-typo3`, `-opencart`,
+`-ocstore`) резолвятся в имя профиля (`wordpress`, `php-laravel`, …) той же
+цепочкой слияния — проектный и пользовательский слои их по-прежнему
+перекрывают. Готовой конвенции для такого синтаксиса нет, поэтому airlock
+берёт имена project-type у DDEV и tox-стиль `<runtime>-<framework>` для
+профилей; полная таблица — в `airlock stand --help`.
 
-Бэкенд `ddev` поднимает настоящий WordPress на DDEV через `dpx` (нужны
-`dpx`, `ddev` и Docker): рабочий каталог стенда становится DDEV-проектом,
-WordPress ставится на пустую базу, а тест-команды профиля могут вызывать
-`wp ...` напрямую — бэкенд кладёт шим на PATH, который уходит в
-`dpx ddev wp --here`. URL стенда использует TLD по умолчанию `ddev.site`
-(публичный wildcard-DNS на 127.0.0.1), поэтому `/etc/hosts` не трогается;
-бэкенд запускает DDEV с `DDEV_NONINTERACTIVE=true`. `[source].plugins`
+Бэкенд `ddev` поднимает настоящий PHP/CMS-стек на DDEV через `dpx` (нужны
+`dpx`, `ddev` и Docker): рабочий каталог стенда становится DDEV-проектом с
+`[backend.ddev].project_type` (или `cms`, по умолчанию `wordpress`;
+`opencart`/`ocstore` маппятся на тип `php` в DDEV), опциональным `docroot`
+(`public` по умолчанию для `laravel`/`typo3`, `web` для `drupal*`) и версией
+`php`. Любой DDEV-стенд кладёт на PATH шим `ddev` (`dpx ddev "$@" --here`),
+чтобы тест/сид-команды могли вызывать `ddev exec`, `ddev composer`,
+`ddev artisan` и т.п. Для `wordpress` дополнительно ставятся ядро на пустую
+базу, шим `wp` (`dpx ddev wp --here`) и `[source].plugins`, которые
 развёртываются как must-use плагины: payload каждого репо (его внутренняя
 папка `<name>/`, если есть, иначе сам корень репо) уходит в
 `wp-content/mu-plugins/<name>/`, а входной лоадер (корневой

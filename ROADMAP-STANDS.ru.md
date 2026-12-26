@@ -1,7 +1,8 @@
 # Роадмап стендов Airlock
 
-Статус: фазы 0–6 реализованы и покрыты тестами (2026-12-07); фаза 7
-в работе (smoke-профили Node/Python поставлены, фреймворк-стеки впереди).
+Статус: фазы 0–7 реализованы и покрыты тестами (smoke-профили
+Node/Python/Bash/PHP CLI и PHP/CMS-стеки на DDEV: WordPress, Laravel, Joomla,
+Drupal, TYPO3, OpenCart, ocStore).
 Этот документ описывает второй примитив для `airlock` —
 одноразовые runtime-стенды для тестов — и план реализации. Он намеренно
 отделён от [ROADMAP.md](ROADMAP.md), где ведётся бэклог существующей
@@ -216,12 +217,14 @@ airlock переиспользует два известных словаря в
 -bash           -> bash          (local backend)
 -py             -> python        (local backend)
 -node           -> node          (local backend)
--php            -> php           (planned, phase 7)
--php -wordpress -> wordpress
--php -laravel   -> php-laravel   (planned, phase 7)
--php -joomla    -> php-joomla    (planned, phase 7)
--php -drupal    -> php-drupal    (planned, phase 7)
--php -typo3     -> php-typo3     (planned, phase 7)
+-php            -> php           (local backend)
+-php -wordpress -> wordpress     (ddev backend)
+-php -laravel   -> php-laravel   (ddev backend)
+-php -joomla    -> php-joomla    (ddev backend)
+-php -drupal    -> php-drupal    (ddev backend)
+-php -typo3     -> php-typo3     (ddev backend)
+-php -opencart  -> php-opencart  (ddev backend)
+-php -ocstore   -> php-ocstore   (ddev backend)
 ```
 
 ### WordPress
@@ -467,8 +470,11 @@ DDEV-проект удалён.
 
 ### Фаза 7 — Другие стеки
 
-- Встроенные профили для Node, Python и Bash.
-- Позже: Laravel, Joomla, OpenCart, ocStore.
+- Встроенные профили для Node, Python, Bash и PHP CLI (`node`, `python`,
+  `bash`, `php`).
+- PHP-фреймворки и CMS на DDEV: Laravel (`php-laravel`), Joomla
+  (`php-joomla`), Drupal (`php-drupal`), TYPO3 (`php-typo3`), OpenCart
+  (`php-opencart`), ocStore (`php-ocstore`).
 - Опциональный remote backend (SSH/контейнерный хост) только при реальной
   необходимости.
 

@@ -9,17 +9,21 @@ WordPress, базу, uploads и не зависят от состояния ва
 
 ## Требования
 
-- Профиль `bash` (local-бэкенд) — ничего, кроме самого airlock.
-- Профиль `wordpress` (ddev-бэкенд) — `dpx`, `ddev`, Docker. Бэкенд запускает
-  DDEV с `DDEV_NONINTERACTIVE=true`, URL — на wildcard-DNS `<имя>.ddev.site`,
-  `/etc/hosts` не изменяется.
+- Локальные профили (`bash`, `python`, `node`, `php`) — ничего, кроме самого
+  airlock и нужного toolchain (`node`, `python3`, `php`).
+- DDEV-профили (`wordpress`, `php-laravel`, `php-joomla`, `php-drupal`,
+  `php-typo3`, `php-opencart`, `php-ocstore`) — `dpx`, `ddev`, Docker.
+  Бэкенд запускает DDEV с `DDEV_NONINTERACTIVE=true`, URL — на wildcard-DNS
+  `<имя>.ddev.site`, `/etc/hosts` не изменяется.
 
 ## Первые команды
 
 ```text
 airlock stand test bash             # дым: создать → echo ok → уничтожить
+airlock stand test -php             # локальный PHP CLI (php -r ...)
 airlock stand test wordpress        # WordPress на DDEV: установка → wp core is-installed → уничтожить
 airlock stand test -php -wordpress  # то же самое, stack-сокращение
+airlock stand test -php -laravel    # Laravel на DDEV (другие стеки: -joomla, -drupal, -typo3, -opencart, -ocstore)
 ```
 
 `test` — основной путь: создать → засидеть → прогнать тест-команду → собрать
@@ -33,9 +37,10 @@ airlock stand test wp-plugins       # профиль из ~/.config/airlock/stan
 airlock stand test wp-plugins --keep  # оставить стенд после прогона для отладки
 ```
 
-Схема профиля и слои слияния — [stands-profiles.md](stands-profiles.md); фикстуры —
-[stands-fixtures.md](stands-fixtures.md); Playwright/e2e — [stands-e2e.md](stands-e2e.md);
-deploy mu-плагинов — [mu-plugins.md](mu-plugins.md).
+Схема профиля и слои слияния — [stands-profiles.md](stands-profiles.md); тесты
+утилит (Node, Python, Bash, PHP) — [stands-utilities.md](stands-utilities.md);
+фикстуры — [stands-fixtures.md](stands-fixtures.md); Playwright/e2e —
+[stands-e2e.md](stands-e2e.md); deploy mu-плагинов — [mu-plugins.md](mu-plugins.md).
 
 ## Отладка упавшего прогона
 

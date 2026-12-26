@@ -2,8 +2,9 @@
 
 **English** | [Русский](ROADMAP-STANDS.ru.md)
 
-Status: Phases 0–6 implemented and covered by tests (2026-12-07); Phase 7
-in progress (Node/Python smoke profiles shipped, framework stacks pending).
+Status: Phases 0–7 implemented and covered by tests (Node/Python/Bash/PHP CLI
+smoke profiles plus DDEV PHP/CMS stacks: WordPress, Laravel, Joomla, Drupal,
+TYPO3, OpenCart, ocStore).
 This document describes the second primitive for `airlock` — disposable
 runtime stands for tests — and its implementation plan. It is intentionally
 separate from [ROADMAP.md](ROADMAP.md), which tracks the existing sandbox
@@ -214,12 +215,14 @@ a pointing error (§11):
 -bash           -> bash          (local backend)
 -py             -> python        (local backend)
 -node           -> node          (local backend)
--php            -> php           (planned, phase 7)
--php -wordpress -> wordpress
--php -laravel   -> php-laravel   (planned, phase 7)
--php -joomla    -> php-joomla    (planned, phase 7)
--php -drupal    -> php-drupal    (planned, phase 7)
--php -typo3     -> php-typo3     (planned, phase 7)
+-php            -> php           (local backend)
+-php -wordpress -> wordpress     (ddev backend)
+-php -laravel   -> php-laravel   (ddev backend)
+-php -joomla    -> php-joomla    (ddev backend)
+-php -drupal    -> php-drupal    (ddev backend)
+-php -typo3     -> php-typo3     (ddev backend)
+-php -opencart  -> php-opencart  (ddev backend)
+-php -ocstore   -> php-ocstore   (ddev backend)
 ```
 
 ### WordPress
@@ -461,8 +464,11 @@ killed and reported; CI mode never waits for input.
 
 ### Phase 7 — More stacks
 
-- Built-in profiles for Node, Python and Bash.
-- Later: Laravel, Joomla, OpenCart, ocStore.
+- Built-in profiles for Node, Python, Bash and PHP CLI (`node`, `python`,
+  `bash`, `php`).
+- PHP frameworks and CMS on DDEV: Laravel (`php-laravel`), Joomla
+  (`php-joomla`), Drupal (`php-drupal`), TYPO3 (`php-typo3`), OpenCart
+  (`php-opencart`), ocStore (`php-ocstore`).
 - Optional remote backend (SSH/container host) only if a real need appears.
 
 Acceptance: each stack has a smoke profile and a documented example.
