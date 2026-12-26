@@ -25,6 +25,12 @@ from airlock.sandbox import (
 )
 from airlock.shell import sandbox_zdotdir
 from airlock.stands.cli import add_stand_parser, cmd_stand
+from airlock.sync import (
+    SyncError,
+    has_airlock_config,
+    init_airlock_config,
+    sync_to_consumers,
+)
 from airlock.versioning import (
     VersioningError,
     check_versions,
@@ -69,6 +75,11 @@ def cmd_enter(name: str | None) -> int:
         print("[err] Cannot detect project root.", file=sys.stderr)
         print("      Run 'airlock enter <name>' or cd into a project directory.", file=sys.stderr)
         return 1
+
+    # Initialize .airlock/config.toml if missing (with confirmation)
+    if not has_airlock_config(root):
+        if not init_airlock_config(root, interactive=True):
+            return 1
 
     is_container, details = looks_like_container(root)
 
@@ -273,6 +284,15 @@ def cmd_migrate(dry_run: bool = False, force: bool = False) -> int:
         return 1
 
 
+def cmd_sync(dry_run: bool = False, verbose: bool = False) -> int:
+    """Sync canon to configured consumer directories."""
+    try:
+        return sync_to_consumers(dry_run=dry_run, verbose=verbose)
+    except SyncError as exc:
+        print(f"[err] {exc}", file=sys.stderr)
+        return 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="airlock",
@@ -325,6 +345,17 @@ def main() -> int:
         "--force", action="store_true", help="Skip the confirmation prompt (non-interactive)"
     )
 
+    sync = subparsers.add_parser(
+        "sync",
+        help="Sync canon to configured consumer directories",
+    )
+    sync.add_argument(
+        "--dry-run", action="store_true", help="Show what would be synced without copying"
+    )
+    sync.add_argument(
+        "-v", "--verbose", action="store_true", help="Show detailed sync progress"
+    )
+
     stand = subparsers.add_parser(
         "stand",
         help="Disposable runtime stands for tests (see ROADMAP-STANDS.md)",
@@ -349,6 +380,8 @@ def main() -> int:
         return cmd_update(args.tool)
     if args.command == "migrate":
         return cmd_migrate(dry_run=args.dry_run, force=args.force)
+    if args.command == "sync":
+        return cmd_sync(dry_run=args.dry_run, verbose=args.verbose)
     if args.command == "stand":
         return cmd_stand(args)
 

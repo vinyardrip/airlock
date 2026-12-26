@@ -66,6 +66,9 @@ def test_cmd_enter_exports_env_and_zsh_shim(tmp_path, monkeypatch, capsys):
     project = tmp_path / "fakeproj"
     project.mkdir()
     (project / ".git").mkdir()
+    # Pre-create .airlock config to skip interactive prompt
+    (project / ".airlock").mkdir()
+    (project / ".airlock" / "config.toml").write_text("[consumers]\npaths = []\n")
     fake_sandbox = tmp_path / "fakeproj_20260101_000000"
     fake_sandbox.mkdir()
 

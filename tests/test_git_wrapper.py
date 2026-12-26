@@ -453,6 +453,9 @@ def test_cmd_enter_prepends_wrapper_dir_to_subshell_path(tmp_path, monkeypatch):
     project = tmp_path / "fakeproj"
     project.mkdir()
     (project / ".git").mkdir()
+    # Pre-create .airlock config to skip interactive prompt
+    (project / ".airlock").mkdir()
+    (project / ".airlock" / "config.toml").write_text("[consumers]\npaths = []\n")
     fake_sandbox = tmp_path / "fakeproj_20260101_000000"
     fake_sandbox.mkdir()
     monkeypatch.setattr(Path, "cwd", lambda: project)

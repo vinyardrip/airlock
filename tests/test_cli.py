@@ -25,6 +25,9 @@ def test_cmd_enter_creates_sandbox_and_prints_project(tmp_path, monkeypatch, cap
     project.mkdir()
     (project / ".git").mkdir()
     (project / ".tool-versions").write_text("python 3.15.2\n")
+    # Pre-create .airlock config to skip interactive prompt
+    (project / ".airlock").mkdir()
+    (project / ".airlock" / "config.toml").write_text("[consumers]\npaths = []\n")
 
     monkeypatch.setattr(Path, "cwd", lambda: project)
 
